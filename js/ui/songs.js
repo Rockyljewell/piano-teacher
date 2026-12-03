@@ -4,18 +4,9 @@ import { $, $$, S, app, coach, esc, screen, sfx, toast, rise, openOverlay, close
 import { SONGS, CATEGORIES, FREE_SOURCES, songPiece, songsForLevel } from '../music/songs.js';
 import { midiToPiece } from '../music/midi.js';
 import { levelInfo, STAGES } from '../music/curriculum.js';
-import { icon, pip } from './brand.js';
+import { icon } from './brand.js';
 
 const F = { category: 'All', playable: false, query: '' };
-const CAT_COLORS = {
-  'Kids & folk': ['#20C07A', '#12985C'],
-  Holiday: ['#E8484F', '#B8303A'],
-  'Hymns & ballads': ['#14B8A6', '#0B8C7E'],
-  Classical: ['#6F4BF2', '#4F30C9'],
-  'Ragtime & blues': ['#FF9A2E', '#D9760C'],
-};
-const catColor = (c) => CAT_COLORS[c] || ['#6F4BF2', '#4F30C9'];
-
 // ---- covers: the opening melody as rounded bars ---------------------------------------------
 const COVERS = new Map();
 function melody(song) {
@@ -29,7 +20,7 @@ function melody(song) {
       if (n.beat === lastBeat) continue; // top note of a chord
       lastBeat = n.beat;
       out.push(n);
-      if (out.length >= 14 || n.beat - notes[0].beat > 11) break;
+      if (out.length >= 10 || n.beat - notes[0].beat > 8) break;
     }
     return out;
   } catch {
@@ -39,27 +30,30 @@ function melody(song) {
 export function cover(song, w = 220, h = 100) {
   const key = `${song.id}:${w}x${h}`;
   if (COVERS.has(key)) return COVERS.get(key);
-  const [c1, c2] = catColor(song.category);
   const notes = melody(song);
-  let bars = '';
+  // the opening melody as noteheads on a five-line staff (pitch up, time across)
+  const top = h * 0.2,
+    gap = (h * 0.6) / 4;
+  const lines = [0, 1, 2, 3, 4].map((i) => `<rect x="0" y="${(top + i * gap).toFixed(1)}" width="${w}" height="1" fill="#101110"/>`).join('');
+  let heads = '';
   if (notes.length) {
     const b0 = notes[0].beat;
     const b1 = Math.max(...notes.map((n) => n.beat + n.dur));
     const lo = Math.min(...notes.map((n) => n.midi));
     const hi = Math.max(lo + 7, ...notes.map((n) => n.midi));
-    const sx = (w - 28) / Math.max(1, b1 - b0);
-    const y = (m) => h - 20 - ((m - lo) / (hi - lo)) * (h - 44);
-    bars = notes
+    const sx = (w - 36) / Math.max(1, b1 - b0);
+    const y = (m) => top + gap * 4 - ((m - lo) / (hi - lo)) * gap * 4;
+    const rx = Math.max(2.8, gap * 0.5);
+    heads = notes
       .map((n) => {
-        const x = 14 + (n.beat - b0) * sx;
-        const bw = Math.max(9, n.dur * sx - 4);
-        return `<rect x="${x.toFixed(1)}" y="${(y(n.midi) - 5).toFixed(1)}" width="${bw.toFixed(1)}" height="10" rx="5" fill="#fff" opacity=".95"/>`;
+        const x = 18 + (n.beat - b0) * sx;
+        const yy = y(n.midi);
+        const open = n.dur >= 2;
+        return `<ellipse cx="${x.toFixed(1)}" cy="${yy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${(rx * 0.72).toFixed(1)}" transform="rotate(-20 ${x.toFixed(1)} ${yy.toFixed(1)})" fill="${open ? '#F6F5F1' : '#101110'}" stroke="#101110" stroke-width="1.4"/>`;
       })
       .join('');
   }
-  const lines = [0, 1, 2, 3, 4].map((i) => `<rect x="0" y="${(24 + i * 13).toFixed(0)}" width="${w}" height="1.5" fill="#fff" opacity=".13"/>`).join('');
-  const svg = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="cg-${song.id}-${w}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
-    <rect width="${w}" height="${h}" fill="url(#cg-${song.id}-${w})"/><circle cx="${w * 0.84}" cy="${h * 0.1}" r="${h * 0.62}" fill="#fff" opacity=".08"/>${lines}${bars}</svg>`;
+  const svg = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="${w}" height="${h}" fill="#F6F5F1"/>${lines}${heads}</svg>`;
   COVERS.set(key, svg);
   return svg;
 }
@@ -103,23 +97,22 @@ function render({ justOn = null, animate = false } = {}) {
   list.sort((a, b) => a.arrangements[0].level - b.arrangements[0].level || a.title.localeCompare(b.title));
   $('#song-grid').innerHTML = list.length
     ? list.map((s, i) => card(s, i, lvl)).join('')
-    : `<div class="empty-state">${pip('think', 96)}<div class="bubble tail-left">No songs match that. Try another word, or import a MIDI file!</div></div>`;
-  // Pip's pick: the best match for the current level.
+    : `<div class="empty-state"><p class="bubble">No songs match that. Try another word, or import a MIDI file.</p></div>`;
+  // The pick: the best match for the current level.
   const pickEl = $('#song-pick');
   const pick = coach.s.placed && F.category === 'All' && !q ? songsForLevel(coach.level)[0] : null;
   pickEl.classList.toggle('hidden', !pick);
   if (pick) {
     const a = pick.recommended;
     pickEl.innerHTML = `<div class="art">${cover(pick, 150, 96)}</div>
-      <div><div class="eyebrow">Pip's pick for Level ${coach.level}</div><h2>${esc(pick.title)}</h2><p>${esc(pick.composer.replace(/\s*\(.*\)\s*$/, ''))} · ${esc(a.name)} · Level ${a.level}</p></div>
-      <button class="btn btn-white btn-lg" data-pick-play="${esc(pick.id)}" data-arr="${esc(a.id)}">${icon('play', 22)} Play</button>
-      ${pip('conduct', 118)}`;
+      <div><div class="eyebrow label">Picked for Level ${coach.level}</div><h2>${esc(pick.title)}</h2><p>${esc(pick.composer.replace(/\s*\(.*\)\s*$/, ''))} · ${esc(a.name)} · Level ${a.level}</p></div>
+      <button class="btn btn-primary btn-lg" data-pick-play="${esc(pick.id)}" data-arr="${esc(a.id)}">${icon('play', 18)} Play</button>`;
     pickEl.dataset.song = pick.id;
   }
   $('#free-sources').innerHTML = FREE_SOURCES.map(
     (f) => `<li><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> <small>${esc(f.description)}${f.midi ? ' · MIDI you can import' : ''}</small></li>`,
   ).join('');
-  // Entrance: header, chips and Pip's pick, then the first cards in reading order (the rest as
+  // Entrance: header, chips and the pick, then the first cards in reading order (the rest as
   // a group). A filter change only fades the new cards up, quickly.
   const cards = $$('#song-grid > *');
   if (animate === 'enter') {

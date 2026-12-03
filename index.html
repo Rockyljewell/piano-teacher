@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <title>Maestro Piano Coach</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="A piano teacher that listens to you play, finds your level and takes you from beginner to master.">
-  <meta name="theme-color" content="#FFF7EA">
+  <meta name="theme-color" content="#F6F5F1">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -13,35 +13,39 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="preload" href="assets/fonts/fredoka-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/archivo-latin-wdth-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/ibm-plex-mono-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <div id="app">
-    <!-- HOME: learning path + today ---------------------------------------------------------- -->
+    <!-- HOME: today's lesson drawn as music, the 40 levels as an index ------------------------- -->
     <section id="screen-home" class="screen railed active">
       <nav class="rail" data-rail="home" aria-label="Main"></nav>
       <div class="content home">
-        <div class="path-col" id="path-col">
-          <div id="path-nodes" class="path"></div>
-        </div>
-        <aside class="side">
+        <div class="home-main">
           <div class="pills">
-            <span id="pill-streak" class="pill flame" title="Day streak"></span>
-            <span id="pill-xp" class="pill sun" title="Total XP"></span>
+            <span id="pill-streak" class="pill" title="Day streak"></span>
+            <span id="pill-xp" class="pill" title="Total XP"></span>
             <button id="pill-mic" class="pill mic-pill" title="Microphone"></button>
           </div>
           <section class="hero" aria-live="polite">
-            <svg class="hero-deco" width="96" height="86" viewBox="0 0 170 150" aria-hidden="true" fill="currentColor"><circle cx="52" cy="112" r="20"/><rect x="66" y="22" width="9" height="92" rx="4.5"/><rect x="126" y="6" width="9" height="92" rx="4.5"/><circle cx="112" cy="96" r="20"/><path d="M70 22 L135 6 L135 30 L70 46 Z"/></svg>
             <div id="today-level"></div>
+            <figure class="hero-score">
+              <canvas id="home-stage" aria-hidden="true"></canvas>
+              <figcaption id="home-stage-cap" class="label"></figcaption>
+            </figure>
             <div class="hero-actions">
-              <button id="btn-start" class="btn btn-white btn-lg btn-block">Start</button>
-              <button id="btn-hear" class="btn btn-onbrand hidden">Hear it first</button>
+              <button id="btn-start" class="btn btn-primary btn-lg">Start</button>
+              <button id="btn-hear" class="btn btn-lg hidden">Hear it first</button>
             </div>
           </section>
-          <section id="today-goal" class="card goal"></section>
-          <section id="journey" class="card journey"></section>
+        </div>
+        <aside class="side">
+          <section id="today-goal" class="goal" aria-label="Today"></section>
+          <div class="path-col" id="path-col">
+            <div id="path-nodes" class="path"></div>
+          </div>
         </aside>
       </div>
     </section>
@@ -50,12 +54,13 @@
     <section id="screen-setup" class="screen focus">
       <header class="focus-top">
         <button class="icon-btn" data-go="home" aria-label="Back"></button>
-        <h2>Let's set up listening</h2>
+        <span class="label">Microphone setup</span>
       </header>
       <div class="content setup">
         <div class="coach-col">
-          <div class="bubble tail-bottom-left" data-coach>I listen through the microphone. Let's make sure I can hear your piano!</div>
-          <div class="pip-slot" data-pip="listen" data-size="230"></div>
+          <p class="label">Step 0 · Listening</p>
+          <h1 class="display">Let me hear your piano</h1>
+          <p class="bubble" data-coach>I listen through the microphone. Let's make sure I can hear your piano.</p>
         </div>
         <div class="card setup-card">
           <ol class="steps">
@@ -85,8 +90,9 @@
       </header>
       <div class="content placement">
         <div class="coach-col">
-          <div class="bubble big tail-bottom-left" data-coach>Have you played the piano before?</div>
-          <div class="pip-slot" data-pip="think" data-size="230"></div>
+          <p class="label">Find my level</p>
+          <h1 class="display">Have you played the piano before?</h1>
+          <p class="bubble" data-coach></p>
           <p id="placement-note" class="note">Pick one, then I'll listen to a few short pieces for both hands to find your level.</p>
         </div>
         <div id="exp-options" class="exp-options" role="radiogroup" aria-label="Piano experience"></div>
@@ -99,22 +105,20 @@
 
     <!-- PLACEMENT: REVEAL ----------------------------------------------------------------------- -->
     <section id="screen-reveal" class="screen focus reveal-screen">
-      <div class="rays" aria-hidden="true"></div>
-      <canvas id="reveal-confetti" class="confetti" aria-hidden="true"></canvas>
-      <div class="reveal-pip">
-        <div class="pip-slot" data-pip="cheer" data-size="190"></div>
-        <div class="bubble tail-left" data-coach>Wow! You already know a lot.</div>
-      </div>
-      <div class="coin-wrap"><div class="coin"><span id="reveal-level">1</span></div><div class="ribbon" id="reveal-stage">Beginner</div></div>
-      <h1 id="reveal-headline">You're starting at Level 1</h1>
-      <p id="reveal-title" class="reveal-sub"></p>
-      <div id="reveal-tests" class="facts"></div>
-      <div id="reveal-strip" class="journey-strip" aria-hidden="true"></div>
-      <p id="reveal-concept" class="sr"></p>
-      <p id="reveal-range" class="reveal-fine"></p>
-      <div class="reveal-actions">
-        <button id="btn-reveal-go" class="btn btn-white btn-lg">Start my first lesson</button>
-        <button id="btn-reveal-level1" class="btn btn-ghost on-brand">Start from Level 1 instead</button>
+      <div class="reveal-body">
+        <p class="label">Your starting level · <span id="reveal-stage">Beginner</span></p>
+        <div class="reveal-num" aria-hidden="true"><span id="reveal-level">1</span></div>
+        <h1 id="reveal-headline">You're starting at Level 1</h1>
+        <p id="reveal-title" class="reveal-sub"></p>
+        <div id="reveal-strip" class="journey-strip" aria-hidden="true"></div>
+        <div id="reveal-tests" class="facts"></div>
+        <p class="bubble" data-coach>You already know a lot.</p>
+        <p id="reveal-concept" class="sr"></p>
+        <p id="reveal-range" class="reveal-fine"></p>
+        <div class="reveal-actions">
+          <button id="btn-reveal-go" class="btn btn-primary btn-lg">Start my first lesson</button>
+          <button id="btn-reveal-level1" class="btn btn-ghost">Start from Level 1 instead</button>
+        </div>
       </div>
     </section>
 
@@ -141,8 +145,7 @@
             <p id="intro-hands" class="intro-hands"></p>
           </section>
           <div class="intro-coach">
-            <div class="pip-slot" data-pip="conduct" data-size="128"></div>
-            <div class="bubble tail-left" data-coach id="intro-line"></div>
+            <p class="bubble" data-coach id="intro-line"></p>
           </div>
           <div class="intro-actions">
             <button id="btn-intro-hear" class="btn btn-lg">Hear it first</button>
@@ -175,8 +178,7 @@
         </section>
         <div class="key-foot">
           <div class="intro-coach">
-            <div class="pip-slot" data-pip="conduct" data-size="80"></div>
-            <div class="bubble tail-left" data-coach id="key-line"></div>
+            <p class="bubble" data-coach id="key-line"></p>
           </div>
           <div class="key-actions">
             <button id="btn-key-skip" class="btn btn-ghost">Skip for now</button>
@@ -220,7 +222,6 @@
         <div id="coach-card" class="coach-card hidden" role="status" aria-live="polite"></div>
         <div id="listen-lost" class="overlay hidden">
           <div class="dialog lost-dialog" role="alertdialog" aria-labelledby="lost-title">
-            <div class="dialog-pip" data-pip="oops" data-size="112"></div>
             <h2 id="lost-title">I can't hear your piano</h2>
             <p id="lost-why" class="muted"></p>
             <div class="col">
@@ -233,7 +234,6 @@
         <div id="free-display" class="free-display hidden"></div>
         <div id="pause-menu" class="overlay hidden">
           <div class="dialog pause-dialog">
-            <div class="dialog-pip" data-pip="sleep" data-size="104"></div>
             <h2>Paused</h2>
             <div class="col">
               <button id="btn-resume" class="btn btn-primary btn-lg">Resume</button>
@@ -246,7 +246,6 @@
               <label class="switch-row"><span>Sheet music</span><input type="checkbox" data-opt="showStaff"></label>
               <label class="switch-row"><span>Falling notes</span><input type="checkbox" data-opt="showFalling"></label>
               <label class="switch-row"><span>Note names</span><input type="checkbox" data-opt="showNames"></label>
-              <label class="switch-row"><span>Coloured notes</span><input type="checkbox" data-opt="noteColors"></label>
               <label class="switch-row"><span>Finger numbers</span><input type="checkbox" data-opt="showFingers"></label>
               <label class="switch-row"><span>Keyboard hints</span><input type="checkbox" data-opt="showHints"></label>
               <label class="switch-row"><span>Keep hands on the keyboard</span><input type="checkbox" data-opt="keepGuide"></label>
@@ -260,25 +259,20 @@
       </div>
       <!-- RESULTS (full-screen layer over the play screen) -->
       <div id="results" class="results hidden">
-        <canvas id="confetti" class="confetti" aria-hidden="true"></canvas>
         <div class="res-left">
-          <div class="gauge" id="res-gauge" role="img" aria-label="Accuracy">
-            <svg viewBox="0 0 300 300" aria-hidden="true">
-              <path class="g-track edge" transform="translate(0 5)" d="M66.56 233.44 A118 118 0 1 1 233.44 233.44"/>
-              <path class="g-track" d="M66.56 233.44 A118 118 0 1 1 233.44 233.44"/>
-              <path class="g-fill edge" id="res-gauge-edge" transform="translate(0 5)" d="M66.56 233.44 A118 118 0 1 1 233.44 233.44" stroke-dasharray="556.06 556.06" stroke-dashoffset="556.06"/>
-              <path class="g-fill" id="res-gauge-fill" d="M66.56 233.44 A118 118 0 1 1 233.44 233.44" stroke-dasharray="556.06 556.06" stroke-dashoffset="556.06"/>
-            </svg>
-            <div class="g-center">
-              <div class="big-score"><span id="res-score">0</span><small>%</small></div>
-              <div class="pct-label">Accuracy</div>
+          <div class="score-block" id="res-gauge" role="img" aria-label="Accuracy">
+            <p class="label">Accuracy</p>
+            <div class="big-score"><span id="res-score">0</span><small>%</small></div>
+            <div class="score-scale" aria-hidden="true">
+              <i class="scale-fill" id="res-gauge-fill"></i>
+              <span class="scale-tick" style="left:0%">0</span>
             </div>
             <div id="res-stars" class="g-stars"></div>
             <span id="res-best" class="best-tag hidden"></span>
           </div>
           <div class="res-coach">
-            <div class="res-pip" id="res-pip"></div>
-            <div class="bubble tail-left" data-coach id="res-line"></div>
+            <p class="label">Coach</p>
+            <p class="bubble" data-coach id="res-line"></p>
           </div>
         </div>
         <div class="res-right">
@@ -292,7 +286,7 @@
           </div>
           <div id="res-loops" class="res-loops"></div>
           <div class="card histo-card">
-            <div class="histo-top"><h3>Your timing</h3><div class="legend"><span class="e"><i></i>Early</span><span class="o"><i></i>On the beat</span><span class="l"><i></i>Late</span></div></div>
+            <div class="histo-top"><h3 class="label">Your timing</h3><div class="legend"><span class="e"><i></i>Early</span><span class="o"><i></i>On the beat</span><span class="l"><i></i>Late</span></div></div>
             <div id="res-histo"></div>
             <p id="res-timing-summary" class="timing-summary"></p>
             <div id="res-latency"></div>
@@ -388,10 +382,10 @@
               <div id="pr-keys" class="key-grid"></div>
             </div>
           </div>
-          <div class="practice-pip">
-            <div class="bubble tail-bottom" data-coach>Short and often beats long and rarely. Five minutes counts!</div>
-            <div class="pip-slot" data-pip="conduct" data-size="160"></div>
-          </div>
+          <aside class="practice-pip">
+            <p class="label">Coach</p>
+            <p class="bubble" data-coach>Short and often beats long and rarely. Five minutes counts.</p>
+          </aside>
         </div>
       </div>
     </section>
@@ -415,7 +409,7 @@
           <div class="card form">
             <h3>Coach</h3>
             <label class="switch-row"><span>Spoken coach voice</span><input type="checkbox" data-set="voice"></label>
-            <label class="select-row" id="voice-pick-row"><span>Pip's voice</span><select id="set-voice"><option value="">Automatic</option></select></label>
+            <label class="select-row" id="voice-pick-row"><span>Coach voice</span><select id="set-voice"><option value="">Automatic</option></select></label>
             <label class="switch-row"><span>Sound effects</span><input type="checkbox" data-set="sounds"></label>
             <label class="switch-row"><span>Hands-free: continue to the next exercise automatically</span><input type="checkbox" data-set="autoAdvance"></label>
             <label class="switch-row"><span>"Get ready" step: show where your hands go before each exercise</span><input type="checkbox" data-set="prep"></label>
@@ -426,12 +420,11 @@
             </label>
             <h3>Display</h3>
             <label class="switch-row"><span>Sheet music</span><input type="checkbox" data-set="showStaff"></label>
-            <label class="switch-row"><span>Falling notes</span><input type="checkbox" data-set="showFalling"></label>
+            <label class="select-row"><span>Falling notes</span>
+              <select data-set="showFalling"><option value="auto">Auto (Levels 1–8)</option><option value="always">Always</option><option value="false">Never</option></select>
+            </label>
             <label class="select-row"><span>Note names on notes</span>
               <select data-set="showNames"><option value="auto">Auto (beginner levels)</option><option value="true">Always</option><option value="false">Never</option></select>
-            </label>
-            <label class="select-row"><span>Coloured notes</span>
-              <select data-set="noteColors"><option value="auto">Auto (Levels 1–16)</option><option value="true">Always</option><option value="false">Never</option></select>
             </label>
             <label class="switch-row"><span>Finger numbers</span><input type="checkbox" data-set="showFingers"></label>
             <label class="switch-row"><span>Highlight keys to play</span><input type="checkbox" data-set="showHints"></label>
@@ -460,7 +453,7 @@
               <button id="btn-reset" class="btn btn-danger">Reset all progress</button>
             </div>
             <p class="fine" id="set-info"></p>
-            <p class="fine">Piano samples: Salamander Grand Piano by Alexander Holm (CC-BY 3.0). Notation glyphs: Bravura (SIL OFL 1.1). Fonts: Fredoka and Nunito (SIL OFL 1.1). Songs are public domain; see docs/SONGS.md.</p>
+            <p class="fine">Piano samples: Salamander Grand Piano by Alexander Holm (CC-BY 3.0). Notation glyphs: Bravura (SIL OFL 1.1). Fonts: Archivo and IBM Plex Mono (SIL OFL 1.1). Songs are public domain; see docs/SONGS.md.</p>
           </div>
         </div>
       </div>
@@ -471,7 +464,6 @@
       <div class="dialog diag-card">
         <button id="diag-close" class="icon-btn close" aria-label="Close"></button>
         <header class="diag-head">
-          <div id="diag-pip" class="diag-pip" data-pip="listen" data-size="112"></div>
           <div class="diag-title">
             <p class="eyebrow">Listening check</p>
             <h2 id="diag-title">Can Maestro hear your piano?</h2>
@@ -526,7 +518,7 @@
     </div>
 
     <div id="toast" class="toast" role="status"></div>
-    <div id="rotate-hint" class="rotate-hint"><div class="pip-slot" data-pip="think" data-size="120"></div><p>Turn your iPad sideways (landscape) for the best view.</p></div>
+    <div id="rotate-hint" class="rotate-hint"><p><span class="label">Tip</span> Turn your iPad sideways (landscape) for the best view at the piano.</p></div>
   </div>
   <script type="module" src="js/app.js"></script>
 </body>

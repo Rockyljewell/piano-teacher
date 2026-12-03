@@ -1,41 +1,34 @@
-// Results: a radial score gauge (the stars sit on the arc and pop as the fill passes 70/85/95),
-// timing feedback (tiles, early/late histogram), Pip's coaching line, level progress, and what
+// Results: the score as a large figure over a ruled 0-100 scale (the fill draws out as the figure
+// counts, and each star mark fills as the line passes 70 / 85 / 95: you see why it was earned),
+// timing feedback (figures, early/late histogram), the coach's line, level progress, and what
 // comes next (hands-free auto-advance). Choreographed per the motion spec: every block is laid
 // out from the first frame and only fades/rises into place; a tap anywhere skips to the end.
 import { $, $$, S, app, audio, coach, esc, say, sfx, toast } from './core.js';
 import { levelInfo } from '../music/curriculum.js';
-import { icon, pip, confetti, reducedMotion } from './brand.js';
+import { icon, reducedMotion } from './brand.js';
 
-let stopConfetti = () => {};
 const timers = [];
 const later = (fn, ms) => timers.push(setTimeout(fn, ms));
 function clearTimers() {
   while (timers.length) clearTimeout(timers.pop());
 }
 
-// ---- the gauge -------------------------------------------------------------------------------
-// A 270° arc (r 118 in a 300 box, open at the bottom). Its length is 118 * 1.5π.
-const ARC = 556.06;
+// ---- the score scale -------------------------------------------------------------------------
 const THRESHOLDS = [70, 85, 95];
-const arcPoint = (pct) => {
-  const a = ((135 + 2.7 * pct) * Math.PI) / 180;
-  return { x: 150 + 118 * Math.cos(a), y: 150 + 118 * Math.sin(a) };
-};
-// Fredoka digits are proportional: each digit gets a fixed-width box so the number doesn't jiggle.
+// Fixed-width digits so the figure doesn't jiggle while it counts.
 const digits = (v) => String(v).split('').map((d) => `<i>${d}</i>`).join('');
 let skipGauge = () => {};
 
 function setGauge(v) {
-  const off = (ARC * (1 - Math.max(0, Math.min(100, v)) / 100)).toFixed(2);
-  $('#res-gauge-fill').setAttribute('stroke-dashoffset', off);
-  $('#res-gauge-edge').setAttribute('stroke-dashoffset', off);
+  const f = $('#res-gauge-fill');
+  if (f) f.style.transform = `scaleX(${(Math.max(0, Math.min(100, v)) / 100).toFixed(4)})`;
 }
 
 function lightStar(i, sound) {
   const el = $$('#res-stars .g-star')[i];
   if (!el || el.classList.contains('lit')) return;
   el.classList.add('lit');
-  el.innerHTML = icon('star', 40);
+  el.querySelector('.g-mark').innerHTML = icon('star', 28);
   el.setAttribute('aria-label', `Star ${i + 1}: earned`);
   if (sound) sfx(`star${i + 1}`);
 }
@@ -166,7 +159,6 @@ export function finishPiece(result) {
   const seconds = Math.max(1, audio.now() - S.startedAt);
   $('#countdown').textContent = '';
   clearTimers();
-  stopConfetti();
   const out = coach.record(act, piece, result, seconds);
   const lessonSong = act.kind === 'song' && !!act.plan;
   // A song's best score before this take (for the "New best!" tag).
@@ -179,16 +171,15 @@ export function finishPiece(result) {
   res.classList.remove('placement-card', 'skip', 'anim');
 
   // The gauge: three stars sit on the arc at 70 / 85 / 95 and light up as the fill passes them.
-  $('#res-stars').innerHTML = THRESHOLDS.map((th, i) => {
-    const p = arcPoint(th);
-    return `<span class="g-star" style="left:${((100 * p.x) / 300).toFixed(2)}%;top:${((100 * p.y) / 282).toFixed(2)}%" aria-label="Star ${i + 1}: ${i < result.stars ? 'earned' : `needs ${th}%`}">${icon('starOff', 40)}</span>`;
-  }).join('');
+  $('#res-stars').innerHTML = THRESHOLDS.map(
+    (th, i) => `<span class="g-star" style="left:${th}%" aria-label="Star ${i + 1}: ${i < result.stars ? 'earned' : `needs ${th}%`}"><span class="g-mark">${icon('starOff', 28)}</span><span class="g-th">${th}</span></span>`,
+  ).join('');
   $('#res-gauge').setAttribute('aria-label', `Accuracy ${result.score}%, ${result.stars} of 3 stars`);
   runGauge(result.score, result.stars, 350);
   const best = $('#res-best');
   const newBest = prevBest != null && result.score > prevBest;
   best.classList.toggle('hidden', !newBest);
-  best.innerHTML = newBest ? `${icon('trophy', 22)} New best!` : '';
+  best.innerHTML = newBest ? `New best · was ${prevBest}%` : '';
   if (newBest) later(() => sfx('success'), reducedMotion() ? 0 : 1500);
   $('#res-notes').textContent = `${result.hits}/${result.total}`;
   $('#res-extra').textContent = `${result.extras} wrong note${result.extras === 1 ? '' : 's'}`;
@@ -204,10 +195,10 @@ export function finishPiece(result) {
   $('#res-histo').closest('.histo-card').classList.toggle('hidden', !tempo || !result.errs.length);
   $('#res-timing-summary').textContent = result.timingSummary || '';
   // What to fix: the bar with most slips, notes missed most, the weaker hand, rushing or
-  // dragging (coach.review). Up to three tips; Pip speaks one short line.
+  // dragging (coach.review). Up to three tips; the coach speaks one short line.
   const rv = coach.review(piece, result, act, out);
   $('#res-tips').innerHTML = rv.tips.map((t, i) => `<li style="--i:${i}">${esc(t)}</li>`).join('');
-  $('#res-xp').innerHTML = out.xp ? `${icon('bolt', 20)} +${out.xp} XP${out.goalReached ? ' · daily goal!' : ''}` : '';
+  $('#res-xp').innerHTML = out.xp ? `+${out.xp} XP${out.goalReached ? ' · daily goal reached' : ''}` : '';
 
   // Microphone delay: corrected automatically (with an undo), or offered when auto is off.
   const lat = $('#res-latency');
@@ -248,7 +239,7 @@ export function finishPiece(result) {
     title = `Test ${act.testIndex || ''} done`;
     subtitle = pr.estimate ? `Finding your level · so far about level ${Math.round((pr.estimate.low + pr.estimate.high) / 2)}` : 'Finding your level';
     if (pr.done) {
-      lvlEl.innerHTML = `<span class="levelup">${icon('trophy', 26)} Placement complete! Let's see your level.</span>`;
+      lvlEl.innerHTML = `<span class="levelup">Placement complete. Let's see your level.</span>`;
       nextLabel = 'See my level';
       line = 'That was the last test. Let me work out your level.';
       nextFn = () => app.showPlacementReveal(pr);
@@ -302,13 +293,13 @@ export function finishPiece(result) {
     const lv = levelInfo(coach.level);
     const plan = out.plan;
     if (out.levelUp) {
-      lvlEl.innerHTML = `<span class="levelup">${icon('trophy', 26)} Level check passed! Welcome to <b>Level ${lv.n}: ${esc(lv.title)}</b></span>`;
+      lvlEl.innerHTML = `<span class="levelup"><span class="lu-n">${String(lv.n).padStart(2, '0')}</span><span>Level check passed. Welcome to <b>Level ${lv.n}: ${esc(lv.title)}</b></span></span>`;
       line = `Level check passed! Welcome to level ${lv.n}, ${lv.title}.`;
       title = 'Level up!';
       pose = 'cheer';
       later(() => sfx('levelup'), 900);
     } else if (out.courseDone) {
-      lvlEl.innerHTML = `<span class="levelup">${icon('crown', 26)} You finished all ${lv.n} levels! Keep playing to stay sharp.</span>`;
+      lvlEl.innerHTML = `<span class="levelup"><span class="lu-n">${lv.n}</span><span>You finished all ${lv.n} levels. Keep playing to stay sharp.</span></span>`;
       line = 'You finished the whole course. Amazing!';
       title = 'Course complete!';
       pose = 'cheer';
@@ -333,7 +324,6 @@ export function finishPiece(result) {
   }
   $('#res-title').textContent = title;
   $('#res-subtitle').textContent = subtitle;
-  $('#res-pip').innerHTML = pip(pose, 150);
   $('#res-line').textContent = line.replace(/\s+/g, ' ').trim();
   S.nextFn = nextFn || (() => app.runActivity(nextAct));
   $('#btn-next').onclick = () => {
@@ -342,10 +332,9 @@ export function finishPiece(result) {
     S.nextFn = null;
     if (f) f();
   };
-  $('#btn-next').innerHTML = `${esc(nextLabel)} ${icon('chevron', 24)}`;
+  $('#btn-next').innerHTML = `${esc(nextLabel)} ${icon('fwd', 20)}`;
   $('#btn-retry').onclick = () => {
     clearTimers();
-    stopConfetti();
     app.restartPiece(S.session ? S.session.mode : 'tempo');
   };
   $('#btn-retry').classList.toggle('hidden', !!act.placement);
@@ -354,7 +343,8 @@ export function finishPiece(result) {
   res.classList.add('anim');
   for (const b of $$('#res-level .bar.grow > i')) requestAnimationFrame(() => requestAnimationFrame(() => (b.style.transform = `scaleX(${b.dataset.to})`)));
   if (!out.levelUp) sfx(result.score >= 70 ? 'complete' : 'tryAgain');
-  if ((result.stars >= 2 || out.levelUp) && !act.placement) later(() => (stopConfetti = confetti($('#confetti'), { count: 110 })), reducedMotion() ? 0 : 2100);
+  // A level passed gets its own moment: the new level number is set large, in accent (CSS).
+  res.classList.toggle('levelled', !!out.levelUp || !!out.courseDone);
 
   // Speak the summary, then (hands-free) continue automatically.
   const auto = $('#res-auto');
@@ -398,8 +388,6 @@ $('#btn-res-home').addEventListener('click', () => {
 new MutationObserver(() => {
   const r = $('#results');
   if (r.classList.contains('hidden')) {
-    stopConfetti();
-    stopConfetti = () => {};
     if (r.classList.contains('anim')) r.classList.remove('anim');
   }
 }).observe($('#results'), { attributes: true, attributeFilter: ['class'] });

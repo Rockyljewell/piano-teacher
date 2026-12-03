@@ -1,5 +1,11 @@
-// The play surface: a scrolling grand staff with a fixed playhead (top), falling notes (middle)
-// and a piano keyboard (bottom), all moving on one shared musical clock.
+// The play surface: a scrolling grand staff with a fixed playhead (top), falling notes (middle,
+// beginner levels) and a piano keyboard (bottom), all moving on one shared musical clock.
+//
+// Drawn in ink on paper. One accent colour means "right now / correct": the playhead, the notes
+// due in wait mode, every note played right (on the staff and on the key), the key to start on.
+// Grading lives on the notation itself: a note played right turns accent; a note played early or
+// late also gets a hairline to where it was really played; a missed note greys out with a slash;
+// a wrong note leaves a cross-shaped notehead at the pitch that sounded.
 import { GLYPHS } from './glyphs.js';
 import { diatonic, isBlack, STEP_NAMES, noteName } from '../music/theory.js';
 
@@ -10,68 +16,33 @@ function glyph(name) {
 }
 
 export const COLORS = {
-  paper: '#FFFCF4',
-  paperLine: '#EADBBE',
-  paperEdge: '#E3CFAD',
-  ink: '#2A2346',
-  staffInk: '#3B3552',
-  inkSoft: 'rgba(42,35,70,0.35)',
-  rh: '#6F4BF2',
-  rhEdge: '#4F30C9',
-  lh: '#14B8A6',
-  lhEdge: '#0B8C7E',
-  hit: '#20C07A',
-  near: '#FF9A2E',
-  miss: '#FF5A6A',
-  wrong: '#FF5A6A',
-  playhead: '#6F4BF2',
-  bg: '#FFF7EA',
-  lane: '#FBEEDA',
-  laneLine: '#EFE4D2',
-  laneC: '#E6D6BC',
-  sun: '#FFC23D',
-  sunEdge: '#E09A0B',
-  mint: '#20C07A',
-  mintEdge: '#12985C',
-  early: '#2F9BFF',
-  earlyEdge: '#1673D1',
-  earlyInk: '#1463B8',
-  late: '#FF9A2E',
-  lateEdge: '#D9760C',
-  lateInk: '#A65400',
-  coral: '#FF5A6A',
-  coralEdge: '#D93A4C',
-  brandSoft: '#EEE8FF',
-  keyEdge: '#E3D3B8',
-  blackKey: '#2E2B5F',
-  font: '"Nunito", ui-rounded, system-ui, sans-serif',
-  fontDisplay: '"Fredoka", "Nunito", ui-rounded, system-ui, sans-serif',
+  paper: '#F6F5F1',
+  key: '#FCFBF8', // white keys: a touch lighter than the page
+  ink: '#101110',
+  ink2: '#4A4B46', // secondary text (8.3:1 on paper)
+  ink3: '#6A6B65', // small text and marks that must still read (5.1:1 on paper)
+  mute: '#85857E', // missed notes and other things that are over (3.4:1: a graphic, always with a slash)
+  rule: 'rgba(16,17,16,0.16)',
+  hair: 'rgba(16,17,16,0.08)',
+  tint: '#E9E8E2', // keys in the hand position, notes heard that were not asked for
+  accent: '#147A45', // right now / correct (4.9:1 on paper)
+  accentSoft: 'rgba(20,122,69,0.12)',
+  playhead: '#147A45',
+  bg: '#F6F5F1',
+  font: '"Archivo", system-ui, sans-serif',
+  fontMono: '"IBM Plex Mono", ui-monospace, Menlo, monospace',
 };
 
-// Per-pitch colours ("by pitch" mode, Levels 1-16): C red, D orange, E yellow, F green, G teal,
-// A blue, B violet. Sharps take their letter's colour (C# = C) unless a key spells them as flats.
-export const LETTER_COLORS = { C: ['#F2545B', '#C73840'], D: ['#FF9A2E', '#D9760C'], E: ['#FFC93D', '#DDA10E'], F: ['#3CC46F', '#229A51'], G: ['#22B8CF', '#148FA3'], A: ['#3E7BFA', '#2358CC'], B: ['#A45CF0', '#7D38C9'] };
-const PC_LETTER = ['C', 'C', 'D', 'D', 'E', 'F', 'F', 'G', 'G', 'A', 'A', 'B'];
-export const NOTE_COLORS = PC_LETTER.map((l) => LETTER_COLORS[l][0]);
-function letterFor(midi, key) {
-  if (key && typeof key.spell === 'function') {
-    try {
-      const sp = key.spell(midi);
-      if (sp && STEP_NAMES[sp.step]) return STEP_NAMES[sp.step][0];
-    } catch {
-      /* fall back */
-    }
-  }
-  return PC_LETTER[((midi % 12) + 12) % 12];
+// Kept for callers that still ask for a colour per pitch: everything is ink now (pitch is shown
+// by the staff position and the note name, never by colour).
+export const LETTER_COLORS = { C: [COLORS.ink, COLORS.ink], D: [COLORS.ink, COLORS.ink], E: [COLORS.ink, COLORS.ink], F: [COLORS.ink, COLORS.ink], G: [COLORS.ink, COLORS.ink], A: [COLORS.ink, COLORS.ink], B: [COLORS.ink, COLORS.ink] };
+export const NOTE_COLORS = Array(12).fill(COLORS.ink);
+export function noteColor() {
+  return COLORS.ink;
 }
-export function noteColor(midi, key) {
-  return LETTER_COLORS[letterFor(midi, key)][0];
+export function noteEdge() {
+  return COLORS.ink;
 }
-export function noteEdge(midi, key) {
-  return LETTER_COLORS[letterFor(midi, key)][1];
-}
-// Staff noteheads take their grade colour once played (dark shades read well on paper).
-const STAFF_GRADE = { perfect: '#E09A0B', great: '#12985C', early: '#1673D1', late: '#D9760C', miss: '#D93A4C' };
 
 // Staff geometry in diatonic steps (C4 = 28).
 const STAFF = {
@@ -92,25 +63,27 @@ function baseDuration(dur, tuplet) {
   return { base: dur >= 4 ? 4 : dur >= 2 ? 2 : dur >= 1 ? 1 : dur >= 0.5 ? 0.5 : 0.25, dots: 0 };
 }
 
+const mono = (px, w = 500) => `${w} ${px}px ${COLORS.fontMono}`;
+const sans = (px, w = 700) => `${w} ${px}px ${COLORS.font}`;
+
 export class Stage {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.piece = null;
     this.layout = null;
-    this.opts = { showStaff: true, showFalling: true, showNames: false, showFingers: true, showHints: true, noteColors: false };
-    this.keyFlash = new Map();
+    this.opts = { showStaff: true, showFalling: true, showNames: false, showFingers: true, showHints: true, noteColors: false, preview: false };
+    this.keyFlash = new Map(); // midi -> {t0, good}: a key played right holds its accent, then fades
     this.particles = [];
     this.chips = [];
     this.rings = [];
-    this.landed = new Map(); // note id -> time it was hit (white flash on the falling block)
+    this.landed = new Map(); // note id -> time it was hit
     this._pulse = 0; // 1 on the beat, decaying to 0 before the next one
     this._downbeat = false;
-    this._heat = 0; // 0..1 with the streak
     this.reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  // Override any of COLORS (brand theme).
+  // Override any of COLORS.
   setTheme(colors) {
     Object.assign(COLORS, colors);
   }
@@ -121,75 +94,60 @@ export class Stage {
     this.chips = [];
     this.rings = [];
     this.landed.clear();
+    this.keyFlash.clear();
   }
 
-  // A note was played right: its falling block flashes and a bright capsule bursts along the
-  // hit line at its key.
-  land(note, color = COLORS.hit, opts = {}) {
-    const k = this.keys && this.keys.get(note.midi);
-    if (!k || !this.L) return;
+  // A note was played right: its key holds the accent for a moment (the falling block, if any,
+  // turns accent through state.status).
+  land(note) {
+    if (!this.keys || !this.L) return;
     const now = performance.now();
     this.landed.set(note.id, now);
     if (this.landed.size > 64) this.landed.delete(this.landed.keys().next().value);
-    const col = this.opts.noteColors ? noteColor(note.midi, this.piece && this.piece.key) : color;
-    this.particles.push({ land: true, x: k.x + k.w / 2, y: this.L.kb.y - 1, w: k.w, t0: now, life: opts.grade === 'perfect' ? 340 : 280, color: col, gold: opts.grade === 'perfect' });
+    this.keyFlash.set(note.midi, { t0: now, good: true });
   }
 
-  // A note went by unplayed: a small coral puff at its key (gentle: beginners miss a lot).
+  // A note went by unplayed: a short hairline drop above its key (gentle: beginners miss a lot).
   miss(midi) {
     const k = this.keys && this.keys.get(midi);
     if (!k || !this.L) return;
-    this.particles.push({ puff: true, x: k.x + k.w / 2, y: this.L.kb.y - 4, w: k.w, t0: performance.now(), life: 420, color: COLORS.coral });
+    this.particles.push({ drop: true, x: k.x + k.w / 2, y: this.L.kb.y - 4, w: k.w, t0: performance.now(), life: 420 });
   }
 
-  // A band of light that sweeps across the keys (streak milestones).
-  sweep(color = COLORS.sun) {
+  // Streak milestones: a hairline runs along the top of the keys, left to right.
+  sweep() {
     if (!this.L || this.reduced) return;
-    this.particles.push({ sweep: true, t0: performance.now(), life: 650, color });
+    this.particles.push({ sweep: true, t0: performance.now(), life: 600 });
   }
 
-  // The piece is over: the keys light up left to right.
+  // The piece is over: the keys are underlined in accent from left to right (the take is done).
   finale() {
     if (!this.L || !this.keys) return;
     const now = performance.now();
     const whites = [...this.keys].filter(([, k]) => !k.black);
     const span = this.reduced ? 0 : 420;
-    whites.forEach(([m, k], i) => {
-      this.particles.push({ keyGlow: true, x: k.x, w: k.w, t0: now + (span * i) / Math.max(1, whites.length - 1), life: 520, color: this.opts.noteColors ? noteColor(m) : COLORS.brandHi || '#9B82FF' });
+    whites.forEach(([, k], i) => {
+      this.particles.push({ keyLine: true, x: k.x, w: k.w, t0: now + (span * i) / Math.max(1, whites.length - 1), life: 560 });
     });
-    this.sweep(COLORS.sun);
   }
 
-  // Hit feedback at a key: a soft glow (sun for Perfect) and a few sparks in the note's colour.
-  burst(midi, color = COLORS.hit, count = 8, opts = {}) {
-    const k = this.keys && this.keys.get(midi);
-    if (!k || !this.L) return;
-    const x = k.x + k.w / 2,
-      y = this.L.kb.y;
-    const now = performance.now();
-    const perfect = opts.grade === 'perfect';
-    const col = this.opts.noteColors ? noteColor(midi, this.piece && this.piece.key) : color;
-    this.particles.push({ glow: true, x, y, t0: now, life: 300, color: perfect ? COLORS.sun : color, r: Math.max(26, k.w * 0.9) });
-    if (perfect) this.particles.push({ shock: true, x, y: y - 6, t0: now, life: 260, color: COLORS.sun, r: 46 });
-    const n = Math.min(10, count);
-    for (let i = 0; i < n; i++) {
-      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
-      const v = 120 + Math.random() * 140;
-      this.particles.push({ x, y: y - 4, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t0: now, life: 450, color: i % 3 === 0 && perfect ? COLORS.sun : col, r: 2.5 + Math.random() * 2.5, star: i % 2 === 0 });
-    }
-    if (this.particles.length > 120) this.particles.splice(0, this.particles.length - 120);
+  // Hit feedback at a key: no sparks, just the key itself (see land()).
+  burst(midi, _color, _count, opts = {}) {
+    if (!this.keys || !this.keys.get(midi)) return;
+    const f = this.keyFlash.get(midi);
+    if (!f || performance.now() - f.t0 > 30) this.keyFlash.set(midi, { t0: performance.now(), good: true, perfect: opts.grade === 'perfect' });
   }
 
-  // A timing chip: "Perfect", "Great · 70 ms late", "Early · 150 ms", "Oops · E4". With a staff,
-  // it points at the note just played near the playhead and drifts left with the music;
-  // otherwise it floats above the key.
-  chip(midi, text, color = COLORS.hit, opts = {}) {
+  // A timing label: "Perfect", "Great · 70 ms late", "Early · 150 ms", "Oops · E4". With a
+  // staff it is set in small capitals above (or below) the note just played and travels left
+  // with the music; otherwise it sits above the key.
+  chip(midi, text, _color, opts = {}) {
     if (!this.L) return;
     const now = performance.now();
-    // One chip per chord: the other notes of the same event don't add their own.
+    // One label per chord: the other notes of the same event don't add their own.
     if (opts.eventId != null && this.chips.some((x) => x.eventId === opts.eventId && now - x.t0 < 400)) return;
     const parts = String(text).split(' · ');
-    const c = { midi, main: parts[0], detail: parts.slice(1).join(' · '), color, grade: opts.grade || 'great', errMs: opts.errMs || 0, t0: now, life: 1300, eventId: opts.eventId };
+    const c = { midi, main: parts[0], detail: parts.slice(1).join(' · '), grade: opts.grade || 'great', errMs: opts.errMs || 0, t0: now, life: 1400, eventId: opts.eventId };
     const k = this.keys && this.keys.get(midi);
     let anchored = false;
     if (opts.eventId != null && this.piece && this.opts.showStaff && this.L.staff.h > 0) {
@@ -206,22 +164,22 @@ export class Stage {
       if (!k) return;
       c.x = k.x + k.w / 2;
       const same = this.chips.filter((x) => x.x != null && Math.abs(x.x - c.x) < 60 && now - x.t0 < 500).length;
-      c.y = this.L.kb.y - 30 - same * 44;
+      c.y = this.L.kb.y - 26 - same * 26;
     }
     this.chips.push(c);
     if (this.chips.length > 8) this.chips.shift();
   }
 
-  // An expanding ring on the staff at a note that was just played correctly.
-  ring(eventId, midi, color = COLORS.hit) {
-    if (!this.piece || !this.opts.showStaff || !this.L.staff.h) return;
+  // A hairline circle opens around a note on the staff that was just played right.
+  ring(eventId, midi) {
+    if (!this.piece || !this.opts.showStaff || !this.L.staff.h || this.reduced) return;
     const e = this.piece.events.find((x) => x.id === eventId);
     if (!e || !e._notes) return;
     const n = e._notes.find((x) => x.midi === midi) || e._notes[0];
-    this.rings.push({ beat: e.beat, staff: e.staff, d: n.d, color, t0: performance.now(), life: 500 });
+    this.rings.push({ beat: e.beat, staff: e.staff, d: n.d, t0: performance.now(), life: 460 });
   }
 
-  // Global canvas x of a notehead centre at `beat` (staff coordinates live inside the paper card).
+  // Global canvas x of a notehead centre at `beat` (staff coordinates live inside the staff area).
   _staffX(beat) {
     const sp = this.sp;
     const hw = GLYPHS.noteheadBlack.w * sp;
@@ -235,92 +193,33 @@ export class Stage {
     for (const p of this.particles) {
       const k = (now - p.t0) / p.life;
       if (k < 0) continue; // scheduled for later (finale cascade)
-      if (p.land) {
-        // capsule that widens along the hit line, white-hot core, then fades
-        const e = 1 - (1 - k) * (1 - k);
-        const w = p.w * (0.9 + 1.5 * e);
-        const h = 12 * (1 - k) + 3;
-        ctx.globalAlpha = (1 - k) * 0.9;
-        ctx.fillStyle = p.gold ? COLORS.sun : p.color;
-        roundRect(ctx, p.x - w / 2, p.y - h / 2, w, h, h / 2);
-        ctx.fill();
-        ctx.globalAlpha = (1 - k) * (1 - k);
-        ctx.fillStyle = '#fff';
-        roundRect(ctx, p.x - w * 0.3, p.y - h * 0.22, w * 0.6, h * 0.44, h * 0.22);
-        ctx.fill();
-        // upward light column
-        const g = ctx.createLinearGradient(0, p.y - 60, 0, p.y);
-        g.addColorStop(0, hexA(p.gold ? COLORS.sun : p.color, 0));
-        g.addColorStop(1, hexA(p.gold ? COLORS.sun : p.color, 0.35 * (1 - k)));
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = g;
-        ctx.fillRect(p.x - p.w * 0.45, p.y - 60, p.w * 0.9, 60);
-        continue;
-      }
-      if (p.puff) {
-        ctx.globalAlpha = 0.55 * (1 - k);
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 3;
-        ctx.lineCap = 'round';
-        const d = 6 + 10 * k;
+      if (p.drop) {
+        ctx.globalAlpha = 0.6 * (1 - k);
+        ctx.strokeStyle = COLORS.ink3;
+        ctx.lineWidth = 1.5;
+        const d = 4 + 10 * k;
         ctx.beginPath();
-        ctx.moveTo(p.x - p.w * 0.25, p.y - d);
-        ctx.lineTo(p.x + p.w * 0.25, p.y - d);
+        ctx.moveTo(p.x - p.w * 0.22, p.y - d);
+        ctx.lineTo(p.x + p.w * 0.22, p.y - d);
         ctx.stroke();
-        ctx.lineCap = 'butt';
         ctx.globalAlpha = 1;
         continue;
       }
       if (p.sweep) {
-        const { x: fx, w: fw } = this.L.fall;
-        const bx = fx - 120 + (fw + 240) * k;
-        const top = this.L.kb.y - 70;
-        const g = ctx.createLinearGradient(bx - 90, 0, bx + 90, 0);
-        g.addColorStop(0, hexA(p.color, 0));
-        g.addColorStop(0.5, hexA(p.color, 0.38 * Math.sin(Math.PI * k)));
-        g.addColorStop(1, hexA(p.color, 0));
-        ctx.fillStyle = g;
-        ctx.fillRect(bx - 90, top, 180, this.L.kb.h + 70);
-        continue;
-      }
-      if (p.keyGlow) {
-        const y = this.L.kb.y;
-        ctx.globalAlpha = 0.5 * Math.sin(Math.PI * k);
-        ctx.fillStyle = p.color;
-        roundRect(ctx, p.x + 2, y + 6, p.w - 4, this.L.kb.h - 12, [0, 0, 8, 8]);
-        ctx.fill();
+        const { x, w } = this.L.kb;
+        const e = 1 - Math.pow(1 - k, 3);
+        ctx.fillStyle = COLORS.accent;
+        ctx.globalAlpha = 1 - k * k;
+        ctx.fillRect(x, this.L.kb.y - 1, w * e, 3);
         ctx.globalAlpha = 1;
         continue;
       }
-      if (p.glow) {
-        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * (1 + k * 0.4));
-        g.addColorStop(0, hexA(p.color, 0.55 * (1 - k)));
-        g.addColorStop(1, hexA(p.color, 0));
-        ctx.fillStyle = g;
-        ctx.fillRect(p.x - p.r * 1.5, p.y - p.r * 1.5, p.r * 3, p.r * 3);
-        continue;
-      }
-      if (p.shock) {
-        ctx.globalAlpha = 1 - k;
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 4 * (1 - k) + 0.5;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r * k, 0, Math.PI * 2);
-        ctx.stroke();
+      if (p.keyLine) {
+        const y = this.L.kb.y + this.L.kb.h - 6;
+        ctx.globalAlpha = Math.sin(Math.PI * Math.min(1, k * 1.2));
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(p.x + 3, y, p.w - 6, 3);
         ctx.globalAlpha = 1;
-        continue;
-      }
-      const t = (now - p.t0) / 1000;
-      ctx.globalAlpha = Math.max(0, 1 - k);
-      ctx.fillStyle = p.color;
-      const x = p.x + p.vx * t,
-        y = p.y + p.vy * t + 300 * t * t,
-        r = p.r * (1 - 0.6 * k);
-      if (p.star) sparkle(ctx, x, y, r * 1.8);
-      else {
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
     ctx.globalAlpha = 1;
@@ -333,18 +232,19 @@ export class Stage {
       ctx.clip();
       for (const r of this.rings) {
         const k = (now - r.t0) / r.life;
+        const e = 1 - Math.pow(1 - k, 2);
         ctx.globalAlpha = 1 - k;
-        ctx.strokeStyle = r.color;
-        ctx.lineWidth = 3 * (1 - k) + 1;
+        ctx.strokeStyle = COLORS.accent;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(this._staffX(r.beat), card.y + this._y(r.staff, r.d), this.sp * (0.9 + 1.6 * k), 0, Math.PI * 2);
+        ctx.arc(this._staffX(r.beat), card.y + this._y(r.staff, r.d), this.sp * (0.9 + 1.5 * e), 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
       ctx.globalAlpha = 1;
     }
     this.chips = this.chips.filter((c) => now - c.t0 < c.life);
-    // Staff chips: one row above the treble staff, one below the bass staff. The newest chip is
+    // Staff labels: one row above the treble staff, one below the bass staff. The newest label is
     // centred on its note; older ones are pushed left so they never overlap.
     const rows = new Map();
     for (const c of this.chips) {
@@ -360,15 +260,15 @@ export class Stage {
       let leftLimit = Infinity;
       const topStaff = this.piece.staves[0];
       const botStaff = this.piece.staves[this.piece.staves.length - 1];
-      const y = key === 'above' ? card.y + this._y(topStaff, STAFF[topStaff].top) - this.sp * 1.2 - 18 : card.y + this._y(botStaff, STAFF[botStaff].bottom) + this.sp * 1.2 + 18;
+      const y = key === 'above' ? card.y + Math.max(this.sp * 1.4, this._y(topStaff, STAFF[topStaff].top) - this.sp * 3.4) : card.y + Math.min(card.h - this.sp * 1.4, this._y(botStaff, STAFF[botStaff].bottom) + this.sp * 3.4);
       for (const c of list) {
         const w = this._chipWidth(c);
         const nx = this._staffX(c.beat);
         let x = nx - w / 2;
-        if (x + w > leftLimit - 6) x = leftLimit - 6 - w;
+        if (x + w > leftLimit - 10) x = leftLimit - 10 - w;
         leftLimit = x;
         if (x < card.x + this.headerW - 10) continue;
-        this._drawChip(c, x, y, w, now, nx, key === 'above' ? 1 : -1);
+        this._drawChip(c, x, y, w, now, nx, card.y + this._y(c.staff, c.d), key === 'above' ? 1 : -1);
       }
     }
     for (const c of this.chips) {
@@ -376,213 +276,150 @@ export class Stage {
       const w = this._chipWidth(c);
       const x = Math.max(8, Math.min(this.w - w - 8, c.x - w / 2));
       const k = (now - c.t0) / c.life;
-      this._drawChip(c, x, c.y - 26 * Math.min(1, k * 1.4), w, now, null, 0);
+      this._drawChip(c, x, c.y - 18 * Math.min(1, k * 1.4), w, now, null, null, 0);
     }
     ctx.globalAlpha = 1;
   }
 
-  _chipWidth(c) {
-    const ctx = this.ctx;
-    ctx.font = `600 17px ${COLORS.fontDisplay}`;
-    let w = ctx.measureText(c.main).width + 50;
-    if (c.detail) {
-      ctx.font = `800 13px ${COLORS.font}`;
-      w += ctx.measureText(`· ${c.detail}`).width + 6;
-    }
-    return w;
+  _chipText(c) {
+    const g = c.grade;
+    if (g === 'wrong') return { mark: '×', text: [c.main, c.detail].filter(Boolean).join(' · ').replace(/^Oops · /, '') };
+    if (g === 'perfect' || g === 'great') return { mark: '', text: c.main };
+    // early / late: an arrow that points the way the note was off, and the words ("190 ms late")
+    const dir = c.errMs < 0 ? 'early' : 'late';
+    return { mark: c.errMs < 0 ? '←' : '→', text: c.detail ? (/early|late/.test(c.detail) ? c.detail : `${c.detail} ${dir}`) : c.main };
   }
 
-  _drawChip(c, x, y, w, now, noteX, dir) {
+  _chipWidth(c) {
+    const ctx = this.ctx;
+    const { mark, text } = this._chipText(c);
+    ctx.font = mono(13, 500);
+    return ctx.measureText(`${mark ? `${mark} ` : ''}${text.toUpperCase()}`).width + 4;
+  }
+
+  // A label in small mono capitals with a hairline leader down (or up) to its note. Accent when
+  // the note was right on time, ink otherwise.
+  _drawChip(c, x, y, w, now, noteX, noteY, dir) {
     const ctx = this.ctx;
     const k = (now - c.t0) / c.life;
-    const pop = k < 0.1 ? 0.65 + (k / 0.1) * 0.43 : k < 0.18 ? 1.08 - ((k - 0.1) / 0.08) * 0.08 : 1;
-    const alpha = k > 0.72 ? Math.max(0, 1 - (k - 0.72) / 0.28) : 1;
-    const h = 34;
-    const rise = dir ? -8 * dir * Math.min(1, k) : 0;
+    const alpha = k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.3) : Math.min(1, k / 0.08);
+    const { mark, text } = this._chipText(c);
+    const good = c.grade === 'perfect' || c.grade === 'great';
     ctx.save();
-    ctx.globalAlpha = alpha * (c === this.chips[this.chips.length - 1] ? 1 : 0.9);
-    ctx.translate(x + w / 2, y + rise);
-    ctx.scale(pop, pop);
-    ctx.translate(-w / 2, -h / 2);
-    const col = c.color;
-    const edge = c.grade === 'perfect' ? COLORS.sunEdge : c.grade === 'great' ? COLORS.mintEdge : c.grade === 'wrong' ? COLORS.coralEdge : c.errMs < 0 ? COLORS.earlyEdge : COLORS.lateEdge;
-    // pointer towards the note
+    ctx.globalAlpha = alpha;
+    const col = good ? COLORS.accent : COLORS.ink;
     if (noteX != null && dir) {
-      const px = Math.max(16, Math.min(w - 16, noteX - x));
-      ctx.fillStyle = '#fff';
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      if (dir > 0) {
-        ctx.moveTo(px - 7, h - 1);
-        ctx.lineTo(px, h + 8);
-        ctx.lineTo(px + 7, h - 1);
-      } else {
-        ctx.moveTo(px - 7, 1);
-        ctx.lineTo(px, -8);
-        ctx.lineTo(px + 7, 1);
+      // leader: from the label to just short of the note
+      const lx = Math.max(x + 2, Math.min(x + w - 2, noteX));
+      const y0 = y + (dir > 0 ? 8 : -12);
+      const y1 = noteY - dir * this.sp * 1.3;
+      if ((dir > 0 && y1 > y0 + 4) || (dir < 0 && y1 < y0 - 4)) {
+        ctx.strokeStyle = COLORS.rule;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lx, y0);
+        ctx.lineTo(noteX, y1);
+        ctx.stroke();
       }
-      ctx.fill();
-      ctx.stroke();
     }
-    ctx.fillStyle = edge;
-    roundRect(ctx, 0, 4, w, h, h / 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    roundRect(ctx, 0, 0, w, h, h / 2);
-    ctx.fill();
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2.5;
-    roundRect(ctx, 1.25, 1.25, w - 2.5, h - 2.5, (h - 2.5) / 2);
-    ctx.stroke();
-    // icon disc
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(19, h / 2, 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = c.grade === 'perfect' ? COLORS.ink : '#fff';
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    if (c.grade === 'perfect') sparkle(ctx, 19, h / 2, 8);
-    else if (c.grade === 'great') {
-      ctx.moveTo(13.5, h / 2);
-      ctx.lineTo(17.5, h / 2 + 4);
-      ctx.lineTo(24.5, h / 2 - 4);
-      ctx.stroke();
-    } else if (c.grade === 'wrong') {
-      ctx.moveTo(15, h / 2 - 4);
-      ctx.lineTo(23, h / 2 + 4);
-      ctx.moveTo(23, h / 2 - 4);
-      ctx.lineTo(15, h / 2 + 4);
-      ctx.stroke();
-    } else {
-      const s = c.errMs < 0 ? -1 : 1;
-      ctx.moveTo(19 - 5 * s, h / 2);
-      ctx.lineTo(19 + 5 * s, h / 2);
-      ctx.moveTo(19 + 1 * s, h / 2 - 4);
-      ctx.lineTo(19 + 5 * s, h / 2);
-      ctx.lineTo(19 + 1 * s, h / 2 + 4);
-      ctx.stroke();
-    }
-    ctx.textBaseline = 'middle';
+    ctx.fillStyle = COLORS.paper;
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillRect(x - 3, y - 11, w + 6, 20);
+    ctx.globalAlpha = alpha;
+    ctx.font = mono(13, 500);
     ctx.textAlign = 'left';
-    ctx.fillStyle = COLORS.ink;
-    ctx.font = `600 17px ${COLORS.fontDisplay}`;
-    ctx.fillText(c.main, 37, h / 2 + 1);
-    if (c.detail) {
-      const mw = ctx.measureText(c.main).width;
-      ctx.font = `800 13px ${COLORS.font}`;
-      ctx.fillStyle = '#5E5775';
-      ctx.fillText(`· ${c.detail}`, 37 + mw + 6, h / 2 + 1);
-    }
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = col;
+    ctx.fillText(`${mark ? `${mark} ` : ''}${text.toUpperCase()}`, x + 2, y);
     ctx.restore();
   }
 
-  // Early / late meter: a pill docked in the paper card's top-right corner (or in the status
-  // strip when the sheet music is hidden). Ticks = recent notes, triangle = their average.
+  // Early / late: a hairline ruler centred in the status strip. The accent bracket is the "on the
+  // beat" window; ink ticks are the recent notes and the triangle is their average.
   _drawTimingMeter(tm) {
-    if (!tm || !tm.profile) return;
+    if (!tm || !tm.profile || this.opts.preview) return;
     const ctx = this.ctx;
     const p = tm.profile;
-    let onCard = this.piece && this.opts.showStaff && this.L.staff.h > 0;
-    if (onCard) {
-      // Dock on the paper unless notes climb well above the top staff (or it is a rhythm line).
-      const top = this.piece.staves[0];
-      const high = this._maxD != null ? this._maxD : STAFF[top].top;
-      if (top === 'rhythm' || high > STAFF[top].top + 2 || this._y(top, STAFF[top].top) < 46) onCard = false;
-    }
-    const trackW = Math.max(120, Math.min(220, this.w * 0.2));
-    ctx.font = `800 14px ${COLORS.font}`;
+    // (on a phone the strip is narrow: the ruler alone, without its words)
+    const words = this.w >= 600;
+    const trackW = words ? Math.max(110, Math.min(200, this.w * 0.18)) : Math.min(110, this.w * 0.28);
+    ctx.font = mono(12, 500);
     const recent = (tm.recent || []).filter((r) => performance.now() - r.t < 6000);
     const avg = recent.length ? recent.reduce((a, r) => a + r.errMs, 0) / recent.length : null;
-    const avgTxt = avg == null ? 'avg –' : `avg ${avg >= 0 ? '+' : '−'}${Math.abs(Math.round(avg))} ms`;
-    const wEarly = ctx.measureText('Early').width + 22;
-    const wLate = ctx.measureText('Late').width + 22;
-    const wAvg = ctx.measureText('avg +000 ms').width + 18;
-    const W = 16 + wEarly + 10 + trackW + 10 + wLate + 12 + wAvg + 8;
-    const H = 38;
-    let x0, y0;
-    if (onCard) {
-      x0 = this.L.staff.x + this.L.staff.w - W - 14;
-      y0 = this.L.staff.y + 10;
-    } else {
-      x0 = (this.w - W) / 2;
-      y0 = this.L.strip.y + (this.L.strip.h - H) / 2;
-    }
-    // pill
-    ctx.fillStyle = onCard ? COLORS.paperEdge : '#E6D6BC';
-    roundRect(ctx, x0, y0 + 3, W, H, H / 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    roundRect(ctx, x0, y0, W, H, H / 2);
-    ctx.fill();
-    ctx.strokeStyle = onCard ? COLORS.paperLine : '#F0E3CD';
-    ctx.lineWidth = 2;
-    roundRect(ctx, x0 + 1, y0 + 1, W - 2, H - 2, (H - 2) / 2);
-    ctx.stroke();
+    const avgTxt = avg == null ? 'AVG –' : `AVG ${avg >= 0 ? '+' : '−'}${Math.abs(Math.round(avg))} MS`;
+    const wEarly = words ? ctx.measureText('EARLY').width + 12 : 0;
+    const wLate = words ? ctx.measureText('LATE').width + 18 : 0;
+    const wAvg = words ? ctx.measureText('AVG +000 MS').width : 0;
+    const W = wEarly + trackW + (words ? 12 : 0) + wLate + wAvg;
+    const H = 30;
+    // centred in the status strip, between the microphone and the bar count
+    const x0 = (this.w - W) / 2;
+    const y0 = this.L.strip.y + (this.L.strip.h - H) / 2;
+    ctx.fillStyle = COLORS.paper;
+    ctx.fillRect(x0 - 8, y0, W + 16, H);
     const cy = y0 + H / 2;
-    let x = x0 + 16;
+    let x = x0;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.fillStyle = COLORS.earlyInk;
-    arrow(ctx, x + 5, cy, -1, COLORS.earlyInk);
-    ctx.fillText('Early', x + 14, cy + 1);
-    x += wEarly + 10;
-    // track
+    ctx.fillStyle = COLORS.ink3;
+    if (words) ctx.fillText('EARLY', x, cy + 1);
+    x += wEarly;
     const tx = x,
-      tw = trackW,
-      th = 14;
-    const g = ctx.createLinearGradient(tx, 0, tx + tw, 0);
-    g.addColorStop(0, COLORS.early);
-    g.addColorStop(0.42, '#DDEEFF');
-    g.addColorStop(0.5, '#FFFFFF');
-    g.addColorStop(0.58, '#FFE9CF');
-    g.addColorStop(1, COLORS.late);
-    ctx.fillStyle = g;
-    roundRect(ctx, tx, cy - th / 2, tw, th, th / 2);
-    ctx.fill();
+      tw = trackW;
     const range = p.ok;
-    const X = (ms) => tx + tw / 2 + (Math.max(-range, Math.min(range, ms)) / range) * (tw / 2 - 6);
-    ctx.fillStyle = COLORS.mint;
-    ctx.fillRect(X(-p.perfect), cy - th / 2, X(p.perfect) - X(-p.perfect), th);
+    const X = (ms) => tx + tw / 2 + (Math.max(-range, Math.min(range, ms)) / range) * (tw / 2);
+    // ruler
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tx, cy + 0.5);
+    ctx.lineTo(tx + tw, cy + 0.5);
+    for (const f of [-1, -0.5, 0.5, 1]) {
+      const xx = Math.round(tx + tw / 2 + (f * tw) / 2) + 0.5;
+      ctx.moveTo(xx, cy - 3);
+      ctx.lineTo(xx, cy + 4);
+    }
+    ctx.stroke();
     ctx.fillStyle = COLORS.ink;
-    ctx.fillRect(X(0) - 1.5, cy - th / 2 - 3, 3, th + 6);
+    ctx.fillRect(Math.round(X(0)) - 1, cy - 8, 2, 16);
+    // on-the-beat window
+    ctx.strokeStyle = COLORS.accent;
+    ctx.lineWidth = 2;
+    const a = X(-p.perfect),
+      b = X(p.perfect);
+    ctx.beginPath();
+    ctx.moveTo(a, cy - 6);
+    ctx.lineTo(a, cy + 6);
+    ctx.moveTo(b, cy - 6);
+    ctx.lineTo(b, cy + 6);
+    ctx.stroke();
+    ctx.fillStyle = COLORS.accentSoft;
+    ctx.fillRect(a, cy - 6, b - a, 12);
     const now = performance.now();
     recent.slice(-8).forEach((r, i, arr) => {
       const age = (now - r.t) / 6000;
       ctx.globalAlpha = Math.max(0.2, (0.35 + (0.65 * (i + 1)) / arr.length) * (1 - age * 0.7));
       ctx.fillStyle = COLORS.ink;
-      roundRect(ctx, X(r.errMs) - 2, cy - th / 2 + 3, 4, th - 6, 2);
-      ctx.fill();
+      ctx.fillRect(Math.round(X(r.errMs)) - 1, cy - 5, 2, 10);
     });
     ctx.globalAlpha = 1;
     if (avg != null) {
       const ax = X(avg);
-      ctx.fillStyle = COLORS.playhead;
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2;
-      ctx.lineJoin = 'round';
+      ctx.fillStyle = Math.abs(avg) <= p.perfect ? COLORS.accent : COLORS.ink;
       ctx.beginPath();
-      ctx.moveTo(ax - 7, cy - th / 2 - 11);
-      ctx.lineTo(ax + 7, cy - th / 2 - 11);
-      ctx.lineTo(ax, cy - th / 2 - 2);
+      ctx.moveTo(ax - 5, cy - 13);
+      ctx.lineTo(ax + 5, cy - 13);
+      ctx.lineTo(ax, cy - 7);
       ctx.closePath();
       ctx.fill();
-      ctx.stroke();
     }
-    x += tw + 10;
-    ctx.fillStyle = COLORS.lateInk;
-    ctx.fillText('Late', x, cy + 1);
-    arrow(ctx, x + ctx.measureText('Late').width + 9, cy, 1, COLORS.lateInk);
-    x += wLate + 6;
-    ctx.fillStyle = '#F0E3CD';
-    ctx.fillRect(x, cy - 10, 2, 20);
-    ctx.fillStyle = '#5E5775';
-    ctx.font = `600 15px ${COLORS.fontDisplay}`;
-    ctx.fillText(avgTxt, x + 10, cy + 1);
+    if (!words) return;
+    x += tw + 12;
+    ctx.fillStyle = COLORS.ink3;
+    ctx.fillText('LATE', x, cy + 1);
+    x += wLate;
+    ctx.fillStyle = COLORS.ink;
+    ctx.fillText(avgTxt, x, cy + 1);
   }
 
   resize() {
@@ -621,16 +458,16 @@ export class Stage {
     const piece = this.piece;
     const showStaff = this.opts.showStaff && piece;
     const showFall = this.opts.showFalling;
-    const pad = W < 700 ? 4 : 8;
-    const stripH = 44;
-    const kbH = Math.min(H * 0.23, Math.max(90, ((W - 2 * pad) / this._whiteCount()) * 5.2));
+    const pad = 0;
+    const stripH = this.opts.preview ? 10 : 44;
+    const kbH = Math.min(H * (this.opts.preview ? 0.36 : 0.25), Math.max(90, ((W - 2 * pad) / this._whiteCount()) * 5.2));
     let staffH = 0;
     if (showStaff) {
       const two = piece.staves.length === 2;
-      staffH = showFall ? H * (two ? 0.37 : 0.28) : H - kbH - stripH - 8;
+      staffH = showFall ? H * (two ? 0.4 : 0.3) : H - kbH - stripH - 8;
       if (!two && piece.staves[0] === 'rhythm') staffH = showFall ? H * 0.22 : H - kbH - stripH - 8;
     }
-    // Paper card (sheet music) on top, the status strip, falling notes, then the keyboard.
+    // Staff on top, the status strip, falling notes, then the keyboard.
     const cardH = Math.max(0, staffH - 6);
     const stripY = showStaff ? staffH + 2 : 0;
     const fallY = stripY + stripH;
@@ -647,9 +484,9 @@ export class Stage {
     }
     if (showStaff) {
       const two = piece.staves.length === 2;
-      // staff space: grand staff spans ~ (4 + gap + 4) spaces plus room for chips and ledger lines.
+      // staff space: grand staff spans ~ (4 + gap + 4) spaces plus room for labels and ledger lines.
       const spans = two ? 22 : piece.staves[0] === 'rhythm' ? 8 : 13;
-      this.sp = Math.max(7, Math.min(16, cardH / spans));
+      this.sp = Math.max(7, Math.min(17, cardH / spans));
       const sp = this.sp;
       const midY = cardH / 2 + sp * 0.4;
       this.staffY = {};
@@ -690,7 +527,7 @@ export class Stage {
         wi++;
       }
     }
-    const bw = ww * 0.6;
+    const bw = ww * 0.58;
     const off = { 1: -0.1, 3: 0.1, 6: -0.12, 8: 0, 10: 0.12 };
     for (let m = lo; m <= hi; m++) {
       if (isBlack(m)) {
@@ -782,9 +619,6 @@ export class Stage {
         e._up = far <= 0;
       }
     }
-    // Highest note on the top staff (the timing meter docks above it when there is room).
-    this._maxD = null;
-    for (const e of evs) if (e.staff === p.staves[0] && !e.rest && e._notes) for (const n of e._notes) this._maxD = Math.max(this._maxD ?? -99, n.d);
     // Ties
     const byId = new Map(evs.map((e) => [e.id, e]));
     for (const e of evs) if (e.tieNext) e._tieTo = byId.get(e.tieNext);
@@ -802,6 +636,7 @@ export class Stage {
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, this.w, this.h);
     this._now = state.nowBeat;
+    this._state = state;
     // Beat pulse (1 on each beat, decaying) for the playhead and the hit line; stronger on beat 1.
     const p = this.piece;
     if (p && state.nowBeat != null && !state.prep) {
@@ -817,26 +652,20 @@ export class Stage {
         this._downbeat = true;
       }
     } else this._pulse = 0;
-    this._heat += (Math.min(1, (state.streak || 0) / 20) - this._heat) * 0.08;
     if (this.piece && this.opts.showStaff && this.L.staff.h > 0) {
       const c = this.L.staff;
-      // paper card with a 3D bottom edge
-      ctx.fillStyle = COLORS.paperEdge;
-      roundRect(ctx, c.x, c.y + 5, c.w, c.h, 22);
-      ctx.fill();
-      ctx.fillStyle = COLORS.paper;
-      roundRect(ctx, c.x, c.y, c.w, c.h, 22);
-      ctx.fill();
       ctx.save();
-      roundRect(ctx, c.x + 1, c.y + 1, c.w - 2, c.h - 2, 21);
+      ctx.beginPath();
+      ctx.rect(c.x, c.y, c.w, c.h);
       ctx.clip();
       ctx.translate(c.x, c.y);
       this._drawStaff(state);
       ctx.restore();
-      ctx.strokeStyle = COLORS.paperLine;
-      ctx.lineWidth = 2;
-      roundRect(ctx, c.x + 1, c.y + 1, c.w - 2, c.h - 2, 21);
-      ctx.stroke();
+      // a hairline closes the staff area
+      if (!this.opts.preview) {
+        ctx.fillStyle = COLORS.rule;
+        ctx.fillRect(c.x, c.y + c.h + 3, c.w, 1);
+      }
     }
     if (this.opts.showFalling && this.L.fall.h > 0) this._drawFalling(state);
     this._drawKeyboard(state);
@@ -850,16 +679,15 @@ export class Stage {
     return state.hideBefore != null && beat < state.hideBefore - 1e-6 ? state.fadeBefore ?? 0 : 1;
   }
 
+  _status(state, e, n) {
+    return state.status ? state.status.get(`${e.id}:${n.midi}`) : null;
+  }
+
   _noteColor(state, e, n) {
-    const st = state.status && state.status.get(`${e.id}:${n.midi}`);
+    const st = this._status(state, e, n);
     if (st) {
-      if (st.s === 'hit') {
-        if (state.waitMode) return STAFF_GRADE.great;
-        if (st.grade === 'perfect') return STAFF_GRADE.perfect;
-        if (st.grade === 'great') return STAFF_GRADE.great;
-        return st.err < 0 ? STAFF_GRADE.early : STAFF_GRADE.late;
-      }
-      if (st.s === 'miss') return STAFF_GRADE.miss;
+      if (st.s === 'hit') return COLORS.accent;
+      if (st.s === 'miss') return COLORS.mute;
     }
     return null;
   }
@@ -869,39 +697,50 @@ export class Stage {
     const p = this.piece;
     const { w, h } = this.L.staff;
     const sp = this.sp;
-    // paper
     ctx.fillStyle = COLORS.paper;
     ctx.fillRect(0, 0, w, h);
     const now = state.nowBeat;
     // Noteheads are centred on their moment in time; bar lines sit just before the downbeat.
     const X = (beat) => this.playheadX + (beat - now) * this.pxPerBeat - sp * 0.59;
+    const topY = this._y(p.staves[0], STAFF[p.staves[0]].top);
+    const botStaff = p.staves[p.staves.length - 1];
+    const botY = this._y(botStaff, STAFF[botStaff].bottom);
 
-    // A bar being played again (bar loop): a soft sun band behind it, with its name on top.
+    // A bar being played again (bar loop): bracketed by two hairlines above and below the system,
+    // with its name in mono capitals.
     if (state.loopBar) {
       const x0 = X(state.loopBar.from) - sp * 2.0;
       const x1 = X(state.loopBar.to) - sp * 2.0;
       if (x1 > this.headerW && x0 < w) {
         const ba = state.loopBar.a ?? 1; // (it fades in as it is announced, and out when the bar is done)
         ctx.globalAlpha = ba;
-        ctx.fillStyle = 'rgba(255,194,61,0.20)';
-        roundRect(ctx, x0, 4, x1 - x0, h - 8, 14);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(224,154,11,0.55)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 5]);
+        ctx.fillStyle = COLORS.hair;
+        ctx.fillRect(x0, 4, x1 - x0, h - 8);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.5;
+        const yt = Math.max(6, topY - sp * 2.6),
+          yb = Math.min(h - 6, botY + sp * 2.6);
+        ctx.beginPath();
+        ctx.moveTo(x0, yt + 8);
+        ctx.lineTo(x0, yt);
+        ctx.lineTo(x1, yt);
+        ctx.lineTo(x1, yt + 8);
+        ctx.moveTo(x0, yb - 8);
+        ctx.lineTo(x0, yb);
+        ctx.lineTo(x1, yb);
+        ctx.lineTo(x1, yb - 8);
         ctx.stroke();
-        ctx.setLineDash([]);
         if (state.loopBar.label) {
-          ctx.font = `800 ${Math.round(Math.max(12, sp * 1.1))}px Nunito, system-ui, sans-serif`;
-          const tw = ctx.measureText(state.loopBar.label).width + 18;
-          const lx = Math.max(this.headerW + 4, Math.min(w - tw - 4, x0 + 8));
-          ctx.fillStyle = '#FFC23D';
-          roundRect(ctx, lx, 8, tw, Math.round(sp * 1.1) + 10, 10);
-          ctx.fill();
-          ctx.fillStyle = '#2A2346';
+          ctx.font = mono(12, 500);
+          const label = state.loopBar.label.toUpperCase();
+          const tw = ctx.measureText(label).width + 12;
+          const lx = Math.max(this.headerW + 4, Math.min(w - tw - 4, x0 + 6));
+          ctx.fillStyle = COLORS.paper;
+          ctx.fillRect(lx, yt - 9, tw, 18);
+          ctx.fillStyle = COLORS.ink;
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillText(state.loopBar.label, lx + 9, 8 + (Math.round(sp * 1.1) + 10) / 2 + 1);
+          ctx.fillText(label, lx + 6, yt);
         }
         ctx.globalAlpha = 1;
       }
@@ -909,7 +748,7 @@ export class Stage {
 
     // staff lines
     ctx.strokeStyle = COLORS.ink;
-    ctx.lineWidth = Math.max(1, sp * 0.1);
+    ctx.lineWidth = Math.max(1, sp * 0.09);
     for (const staff of p.staves) {
       const s = STAFF[staff];
       ctx.beginPath();
@@ -925,9 +764,6 @@ export class Stage {
         }
       ctx.stroke();
     }
-    const topY = this._y(p.staves[0], STAFF[p.staves[0]].top);
-    const botStaff = p.staves[p.staves.length - 1];
-    const botY = this._y(botStaff, STAFF[botStaff].bottom);
 
     // bar lines
     ctx.lineWidth = Math.max(1, sp * 0.12);
@@ -946,11 +782,6 @@ export class Stage {
       }
     }
 
-    // playhead band (brightens on each beat)
-    const pul = this._pulse * (this._downbeat ? 1 : 0.6);
-    ctx.fillStyle = `rgba(111,75,242,${(0.1 + 0.1 * pul).toFixed(3)})`;
-    ctx.fillRect(this.playheadX - sp * (1.2 + 0.25 * pul), 0, sp * (2.4 + 0.5 * pul), h);
-
     // events
     const visLo = now - (this.playheadX - this.headerW) / this.pxPerBeat - 1;
     const visHi = now + (w - this.playheadX) / this.pxPerBeat + 1;
@@ -959,7 +790,7 @@ export class Stage {
       if (e.beat + e.dur < visLo || e.beat > visHi) continue;
       const a = this._cleared(state, e.beat); // (cleared before a bar played again: fading, then gone)
       if (a <= 0.01) continue;
-      const x = X(e.beat) + (e.measureRest ? ((p.beatsPer / 2) * this.pxPerBeat - sp * 0.6) : 0);
+      const x = X(e.beat) + (e.measureRest ? (p.beatsPer / 2) * this.pxPerBeat - sp * 0.6 : 0);
       ctx.globalAlpha = a;
       if (e.rest) this._drawRest(e, x);
       else {
@@ -1000,7 +831,7 @@ export class Stage {
     }
     ctx.globalAlpha = 1;
 
-    // wrong-note ghosts (what the player actually played)
+    // wrong notes: a cross-shaped notehead at the pitch that sounded, fading out
     if (state.wrongMarks) {
       for (const wm of state.wrongMarks) {
         const x = X(wm.beat);
@@ -1008,25 +839,24 @@ export class Stage {
         const staff = p.staves.includes('treble') && (wm.midi >= 60 || !p.staves.includes('bass')) ? 'treble' : p.staves.includes('bass') ? 'bass' : p.staves[0];
         const d = staff === 'rhythm' ? 34 : diatonic(p.key.spell(wm.midi));
         const y = this._y(staff, d);
-        ctx.globalAlpha = Math.max(0, 1 - wm.age / 2.5) * 0.85 * (wm.fade ?? 1);
-        this._ledger(staff, d, x, COLORS.wrong);
-        ctx.fillStyle = COLORS.wrong;
-        this._glyph('noteheadBlack', x, y);
+        ctx.globalAlpha = Math.max(0, 1 - wm.age / 2.5) * (wm.fade ?? 1);
+        this._ledger(staff, d, x, COLORS.ink);
+        this._cross(x + (GLYPHS.noteheadBlack.w * sp) / 2, y, sp * 0.62, COLORS.ink);
         ctx.globalAlpha = 1;
       }
     }
 
-    // header: clefs, key and time signature on a fixed panel
+    // header: clefs, key and time signature on a fixed panel (the music slides under it)
     const hw = this.headerW;
     const grad = ctx.createLinearGradient(hw - sp, 0, hw + sp * 2, 0);
     grad.addColorStop(0, COLORS.paper);
-    grad.addColorStop(1, 'rgba(255,252,244,0)');
+    grad.addColorStop(1, 'rgba(246,245,241,0)');
     ctx.fillStyle = COLORS.paper;
     ctx.fillRect(0, 0, hw - sp, h);
     ctx.fillStyle = grad;
     ctx.fillRect(hw - sp, 0, sp * 3, h);
     ctx.strokeStyle = COLORS.ink;
-    ctx.lineWidth = Math.max(1, sp * 0.1);
+    ctx.lineWidth = Math.max(1, sp * 0.09);
     for (const staff of p.staves) {
       const s = STAFF[staff];
       ctx.beginPath();
@@ -1064,33 +894,44 @@ export class Stage {
       this._digits(String(p.ts.num), x, cy - sp);
       this._digits(String(p.ts.den), x, cy + sp);
     }
-    // brace-ish connector
+    // system line
     if (p.staves.length === 2) {
       ctx.fillStyle = COLORS.ink;
       ctx.fillRect(sp * 0.45, topY, sp * 0.18, botY - topY);
     }
 
-    // playhead line with a small marker on top
-    const phTop = Math.max(sp * 0.5, topY - sp * 1.6),
-      phBot = Math.min(h - sp * 0.5, botY + sp * 1.6);
-    ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = COLORS.playhead;
-    ctx.lineWidth = 3.5 + 2 * pul;
+    // The playhead: "now", in accent. It thickens a little on each beat (more on beat 1).
+    if (!this.opts.preview || now > -p.beatsPer) {
+      const pul = this._pulse * (this._downbeat ? 1 : 0.6);
+      const phTop = Math.max(sp * 0.5, topY - sp * 2.2),
+        phBot = Math.min(h - sp * 0.5, botY + sp * 2.2);
+      ctx.fillStyle = COLORS.playhead;
+      const lw = 2 + 2 * pul;
+      ctx.fillRect(this.playheadX - lw / 2, phTop, lw, phBot - phTop);
+      const tri = 6 + 2 * pul;
+      ctx.beginPath();
+      ctx.moveTo(this.playheadX - tri, phTop - tri);
+      ctx.lineTo(this.playheadX + tri, phTop - tri);
+      ctx.lineTo(this.playheadX, phTop + 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // An "x" notehead (a wrong note) centred at (cx, cy).
+  _cross(cx, cy, r, color) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.6, this.sp * 0.2);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(this.playheadX, phTop);
-    ctx.lineTo(this.playheadX, phBot);
+    ctx.moveTo(cx - r, cy - r * 0.8);
+    ctx.lineTo(cx + r, cy + r * 0.8);
+    ctx.moveTo(cx + r, cy - r * 0.8);
+    ctx.lineTo(cx - r, cy + r * 0.8);
     ctx.stroke();
-    ctx.lineCap = 'butt';
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = COLORS.playhead;
-    const tri = 8 + 3 * pul;
-    ctx.beginPath();
-    ctx.moveTo(this.playheadX - tri, phTop - tri);
-    ctx.lineTo(this.playheadX + tri, phTop - tri);
-    ctx.lineTo(this.playheadX, phTop + 1);
-    ctx.closePath();
-    ctx.fill();
+    ctx.restore();
   }
 
   _digits(str, x, cy) {
@@ -1151,7 +992,8 @@ export class Stage {
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       const y = this._y(staff, n.d);
-      const col = this._noteColor(state, e, n) || (inWait ? COLORS.playhead : COLORS.ink);
+      const st = this._status(state, e, n);
+      const col = this._noteColor(state, e, n) || (inWait ? COLORS.accent : COLORS.ink);
       this._ledger(staff, n.d, x + offsets[i], COLORS.ink);
       ctx.fillStyle = col;
       if (n.acc) {
@@ -1165,34 +1007,47 @@ export class Stage {
         const dy = n.d % 2 === 0 ? -sp * 0.5 : 0;
         this._glyph('augmentationDot', x + hw + sp * 0.35, y + dy);
       }
+      const cx = x + offsets[i] + hw / 2;
+      if (st && st.s === 'miss') {
+        // missed: greyed, with a slash through the head
+        ctx.strokeStyle = COLORS.ink3;
+        ctx.lineWidth = Math.max(1.2, sp * 0.13);
+        ctx.beginPath();
+        ctx.moveTo(cx - sp * 0.9, y + sp * 0.75);
+        ctx.lineTo(cx + sp * 0.9, y - sp * 0.75);
+        ctx.stroke();
+      } else if (st && st.s === 'hit' && st.err && !state.waitMode && state.spb && state.profile && Math.abs(st.err * 1000) > state.profile.perfect) {
+        // early or late: a hairline from the note to where it was really played
+        this._offsetMark(cx, y, (st.err / state.spb) * this.pxPerBeat, hw);
+      }
       if (this.opts.showNames && staff !== 'rhythm') {
-        ctx.fillStyle = head === 'noteheadBlack' ? '#fff' : col;
-        ctx.font = `800 ${Math.round(sp * 0.82)}px ${COLORS.font}`;
+        ctx.fillStyle = head === 'noteheadBlack' ? COLORS.paper : col;
+        ctx.font = sans(Math.round(sp * 0.82), 800);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(n.name, x + offsets[i] + hw / 2, y + sp * 0.04);
+        ctx.fillText(n.name, cx, y + sp * 0.04);
       }
     }
     // fingering
     if (this.opts.showFingers && e.fingers && e.fingers.some((f) => f)) {
-      ctx.fillStyle = e.hand === 'R' ? '#4F30C9' : '#0B8C7E';
-      ctx.font = `600 ${Math.round(sp * 1.15)}px ${COLORS.fontDisplay}`;
+      ctx.fillStyle = COLORS.ink2;
+      ctx.font = sans(Math.round(sp * 1.1), 700);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       const s = STAFF[staff];
-      // A chord's fingers stack like its notes (the top note's finger on top), kept on the card.
+      // A chord's fingers stack like its notes (the top note's finger on top), kept in view.
       const fs = e.fingers.filter(Boolean);
       const n = fs.length;
-      if (n > 1) ctx.font = `600 ${Math.round(sp * 0.95)}px ${COLORS.fontDisplay}`;
+      if (n > 1) ctx.font = sans(Math.round(sp * 0.92), 700);
       const lineH = n > 1 ? sp * 0.98 : 0;
       const cardH = this.L.staff.h;
       // A scale's thumb tuck or cross-over: the finger number that lands there gets a dashed ring.
       const ring = (cy) => {
         if (!e.cross || n !== 1) return;
         ctx.save();
-        ctx.strokeStyle = '#E09A0B';
-        ctx.lineWidth = Math.max(2, sp * 0.2);
-        ctx.setLineDash([sp * 0.35, sp * 0.25]);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = Math.max(1.2, sp * 0.12);
+        ctx.setLineDash([sp * 0.3, sp * 0.22]);
         ctx.beginPath();
         ctx.arc(x + hw / 2, cy, sp * 0.95, 0, Math.PI * 2);
         ctx.stroke();
@@ -1211,13 +1066,40 @@ export class Stage {
       }
     }
     if (e._base >= 4) return null;
-    const colTop = this._noteColor(state, e, notes[notes.length - 1]) || (inWait ? COLORS.playhead : COLORS.ink);
+    const colTop = this._noteColor(state, e, notes[notes.length - 1]) || (inWait ? COLORS.accent : COLORS.ink);
     return {
-      e, x, hw,
+      e,
+      x,
+      hw,
       yTop: this._y(staff, notes[notes.length - 1].d),
       yBot: this._y(staff, notes[0].d),
       color: colTop,
     };
+  }
+
+  // Where an early or late note was really played: a hairline along the notehead's line to a
+  // short tick (left of the note = early, right = late).
+  _offsetMark(cx, y, dx, hw) {
+    const ctx = this.ctx;
+    const sp = this.sp;
+    const max = sp * 6;
+    const d = Math.max(-max, Math.min(max, dx));
+    if (Math.abs(d) < hw * 0.6) return;
+    const from = cx + Math.sign(d) * hw * 0.62;
+    const to = cx + d;
+    ctx.save();
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = Math.max(1, sp * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(from, y);
+    ctx.lineTo(to, y);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.4, sp * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(to, y - sp * 0.7);
+    ctx.lineTo(to, y + sp * 0.7);
+    ctx.stroke();
+    ctx.restore();
   }
 
   _stemX(d) {
@@ -1319,8 +1201,7 @@ export class Stage {
     const sp = this.sp;
     const staff = e.staff;
     const s = STAFF[staff];
-    const ctx = this.ctx;
-    ctx.fillStyle = COLORS.inkSoft.replace('0.35', '0.9');
+    this.ctx.fillStyle = COLORS.ink;
     const b = e._base;
     const mid = this._y(staff, s.middle);
     let g;
@@ -1337,31 +1218,31 @@ export class Stage {
   }
 
   // ------------------------------------------------------------------------------------------
+  // Falling notes (on by default for beginner levels): a piano roll drawn as a score would be.
+  // Right hand solid ink, left hand an ink outline; a note played right turns accent; a note
+  // about to land is outlined in accent as it reaches the line ("now").
   _drawFalling(state) {
     const ctx = this.ctx;
     const { x: fx, y: fy, w, h } = this.L.fall;
     const bottom = fy + h;
-    // lane bed with rounded top corners
-    ctx.fillStyle = COLORS.lane;
-    roundRect(ctx, fx, fy, w, h + 2, [22, 22, 0, 0]);
-    ctx.fill();
     ctx.save();
-    roundRect(ctx, fx, fy, w, h + 2, [22, 22, 0, 0]);
+    ctx.beginPath();
+    ctx.rect(fx, fy, w, h + 2);
     ctx.clip();
-    // octave (C) and F guide lanes
+    // octave (C) guide lanes
     for (const [m, k] of this.keys) {
       if (m % 12 === 0) {
-        ctx.fillStyle = COLORS.laneC;
-        ctx.fillRect(k.x - 1, fy, 2, h);
+        ctx.fillStyle = COLORS.rule;
+        ctx.fillRect(Math.round(k.x), fy, 1, h);
       } else if (m % 12 === 5) {
-        ctx.fillStyle = COLORS.laneLine;
-        ctx.fillRect(k.x - 0.5, fy, 1, h);
+        ctx.fillStyle = COLORS.hair;
+        ctx.fillRect(Math.round(k.x), fy, 1, h);
       }
     }
     const p = this.piece;
-    const r = Math.max(4, Math.min(12, this.whiteW * 0.24));
     if (!p) {
-      // Free play: everything heard rises up from the keys like a piano roll.
+      // Free play: everything heard rises up from the keys like a piano roll. Notes still
+      // sounding are accent (now); released ones turn to ink.
       const pps = h / 5;
       const now = state.nowSec || 0;
       for (const n of state.history || []) {
@@ -1371,9 +1252,7 @@ export class Stage {
         const yBot = bottom - (now - (n.off ?? now)) * pps;
         if (yBot < fy) continue;
         const top = Math.max(fy, yTop);
-        ctx.globalAlpha = n.off ? 0.75 : 1;
-        this._noteBlock(k, top, Math.max(6, yBot - top), noteColor(n.midi), noteEdge(n.midi), r);
-        ctx.globalAlpha = 1;
+        this._noteBlock(k, top, Math.max(6, yBot - top), n.off ? 'ink' : 'accent');
       }
       this._drawTrails(state, fy, bottom);
       ctx.restore();
@@ -1385,12 +1264,11 @@ export class Stage {
     const pxb = h / lookBeats;
     // beat / bar lines
     for (let b = Math.ceil(now); b < now + lookBeats; b++) {
-      const y = bottom - (b - now) * pxb;
+      const y = Math.round(bottom - (b - now) * pxb);
       const bar = b % p.beatsPer === 0;
-      ctx.fillStyle = bar ? '#E4D5BC' : '#EFE5D5';
-      ctx.fillRect(fx, y - (bar ? 1.5 : 0.5), w, bar ? 3 : 1);
+      ctx.fillStyle = bar ? COLORS.rule : COLORS.hair;
+      ctx.fillRect(fx, y, w, 1);
     }
-    const key = p.key;
     for (const n of p.notes) {
       if (n.beat > now + lookBeats || n.beat + n.dur < now - 0.5) continue;
       const fa = this._cleared(state, n.beat); // (cleared before a bar played again: fading, then gone)
@@ -1400,65 +1278,39 @@ export class Stage {
       const y1 = bottom - (n.beat - now) * pxb;
       const y0 = bottom - (n.beat + n.dur - now) * pxb;
       const st = state.status && state.status.get(n.id);
-      let col, edge;
-      if (p.rhythmOnly) [col, edge] = [COLORS.rh, COLORS.rhEdge];
-      else if (this.opts.noteColors) [col, edge] = [noteColor(n.midi, key), noteEdge(n.midi, key)];
-      else [col, edge] = n.hand === 'L' ? [COLORS.lh, COLORS.lhEdge] : [COLORS.rh, COLORS.rhEdge];
       const hit = st && st.s === 'hit';
-      if (st && st.s === 'miss') [col, edge] = ['#D9CFBF', '#BFB29D'];
+      const missed = st && st.s === 'miss';
       const top = Math.max(fy - 20, y0 + 2),
         bot = Math.min(bottom, y1 - 2);
       if (bot <= top) continue;
-      // About to land: a soft halo that grows as the note reaches the line ("now!").
+      // About to land: an accent outline that closes in as the note reaches the line ("now!").
       const ahead = (n.beat - now) / Math.max(0.25, p.bpm / 120);
       if (!st && ahead < 1 && ahead > -0.2 && bot - top > 4) {
         const a = Math.max(0, Math.min(1, 1 - ahead));
-        const pad = k.black ? 1 : Math.max(2, k.w * 0.1);
-        ctx.globalAlpha = (0.25 + 0.45 * a) * fa;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 2 + 4 * a;
-        roundRect(ctx, k.x + pad - 3, top - 3, k.w - pad * 2 + 6, bot - top + 6, r + 3);
-        ctx.stroke();
+        const pad = k.black ? 1 : Math.max(2, k.w * 0.12);
+        const grow = 6 * (1 - a);
+        ctx.globalAlpha = (0.3 + 0.7 * a) * fa;
+        ctx.strokeStyle = COLORS.accent;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(k.x + pad - 3 - grow, top - 3 - grow, k.w - pad * 2 + 6 + grow * 2, bot - top + 6 + grow * 2);
         ctx.globalAlpha = 1;
       }
-      ctx.globalAlpha = (hit ? 0.8 : st && st.s === 'miss' ? 0.7 : 1) * fa;
-      this._noteBlock(k, top, bot - top, col, edge, r);
-      if (hit) {
-        // played: lit from inside while it sounds, with a white flash right after the hit
-        const pad = k.black ? 1 : Math.max(2, k.w * 0.1);
-        const t = this.landed.get(n.id);
-        const flash = t ? Math.max(0, 1 - (performance.now() - t) / 180) : 0;
-        ctx.globalAlpha = (0.28 + 0.6 * flash) * fa;
-        ctx.fillStyle = '#fff';
-        roundRect(ctx, k.x + pad, top, k.w - pad * 2, Math.max(2, bot - top - 1), Math.min(r, (bot - top) / 2));
-        ctx.fill();
-      }
-      // left-hand notes in colour mode get a small dark stripe
-      if (this.opts.noteColors && n.hand === 'L' && !p.rhythmOnly && bot - top > 12) {
-        ctx.fillStyle = 'rgba(0,0,0,0.18)';
-        roundRect(ctx, k.x + (k.black ? 2 : 6), top + 6, 3, bot - top - 12, 1.5);
-        ctx.fill();
-      }
+      ctx.globalAlpha = fa;
+      const kind = hit ? 'accent' : missed ? 'missed' : p.rhythmOnly || n.hand !== 'L' ? 'ink' : 'outline';
+      this._noteBlock(k, top, bot - top, kind);
       if (this.opts.showNames && !p.rhythmOnly && bot - top >= 30 && k.w > 14) {
-        const rr = Math.min(12.5, k.w * 0.3);
-        const cx = k.x + k.w / 2,
-          cy = bot - rr - 5;
-        ctx.fillStyle = '#fff';
-        ctx.beginPath();
-        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = COLORS.ink;
-        ctx.font = `600 ${Math.round(rr * 1.4)}px ${COLORS.fontDisplay}`;
+        ctx.fillStyle = kind === 'ink' || kind === 'accent' ? COLORS.paper : COLORS.ink;
+        ctx.font = sans(Math.round(Math.min(15, k.w * 0.42)), 700);
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(noteName(n.midi, key).replace(/-?\d+$/, ''), cx, cy + 1);
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(noteName(n.midi, p.key).replace(/-?\d+$/, ''), k.x + k.w / 2, bot - 5);
       }
       ctx.globalAlpha = 1;
     }
     // fade notes in at the top of the lanes
     const g = ctx.createLinearGradient(0, fy, 0, fy + Math.min(40, h * 0.14));
-    g.addColorStop(0, hexA(COLORS.lane, 1));
-    g.addColorStop(1, hexA(COLORS.lane, 0));
+    g.addColorStop(0, 'rgba(246,245,241,1)');
+    g.addColorStop(1, 'rgba(246,245,241,0)');
     ctx.fillStyle = g;
     ctx.fillRect(fx, fy, w, Math.min(40, h * 0.14));
     this._drawTrails(state, fy, bottom);
@@ -1466,172 +1318,185 @@ export class Stage {
     this._hitLine(bottom);
   }
 
-  _noteBlock(k, top, hh, col, edge, r) {
+  _noteBlock(k, top, hh, kind) {
     const ctx = this.ctx;
-    const pad = k.black ? 1 : Math.max(2, k.w * 0.1);
+    const pad = k.black ? 1 : Math.max(2, k.w * 0.12);
     const x = k.x + pad,
       ww = k.w - pad * 2;
-    const rr = Math.min(r, ww / 2, hh / 2);
-    ctx.fillStyle = edge;
-    roundRect(ctx, x, top + 3, ww, hh, rr);
-    ctx.fill();
-    ctx.fillStyle = col;
-    roundRect(ctx, x, top, ww, Math.max(2, hh - 1), rr);
-    ctx.fill();
-    if (hh > 14 && ww > 10) {
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      roundRect(ctx, x + 5, top + 4, Math.max(2, ww - 10), 4, 2);
+    const r = Math.min(2, ww / 2, hh / 2);
+    if (kind === 'ink' || kind === 'accent') {
+      ctx.fillStyle = kind === 'accent' ? COLORS.accent : COLORS.ink;
+      roundRect(ctx, x, top, ww, Math.max(2, hh), r);
       ctx.fill();
+      return;
     }
+    ctx.fillStyle = COLORS.paper;
+    roundRect(ctx, x + 0.75, top + 0.75, ww - 1.5, Math.max(2, hh - 1.5), r);
+    ctx.fill();
+    ctx.strokeStyle = kind === 'missed' ? COLORS.mute : COLORS.ink;
+    ctx.lineWidth = 1.5;
+    if (kind === 'missed') ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
-  // The line where notes land. It pulses on the beat and warms from violet to gold with the
-  // streak.
+  // The line where notes land: ink, thickening on the beat.
   _hitLine(y) {
     const ctx = this.ctx;
     const { x, w } = this.L.fall;
     const pul = this._pulse * (this._downbeat ? 1 : 0.55);
-    const heat = this._heat;
-    const mix = (a, b, t) => Math.round(a + (b - a) * t);
-    const [r, g0, b] = [mix(111, 255, heat), mix(75, 176, heat), mix(242, 40, heat)];
-    if (pul > 0.02 || heat > 0.05) {
-      const glowH = 26 + 18 * pul;
-      const gl = ctx.createLinearGradient(0, y - glowH, 0, y);
-      gl.addColorStop(0, `rgba(${r},${g0},${b},0)`);
-      gl.addColorStop(1, `rgba(${r},${g0},${b},${(0.1 + 0.22 * pul + 0.12 * heat).toFixed(3)})`);
-      ctx.fillStyle = gl;
-      ctx.fillRect(x, y - glowH, w, glowH);
-    }
-    const g = ctx.createLinearGradient(x, 0, x + w, 0);
-    g.addColorStop(0, `rgba(${r},${g0},${b},${(0.35 + 0.25 * pul).toFixed(3)})`);
-    g.addColorStop(0.5, `rgba(${r},${g0},${b},${(0.75 + 0.25 * pul).toFixed(3)})`);
-    g.addColorStop(1, `rgba(${r},${g0},${b},${(0.35 + 0.25 * pul).toFixed(3)})`);
-    ctx.fillStyle = g;
-    const th = 5 + 3 * pul;
-    roundRect(ctx, x, y - th + 2, w, th, th / 2);
-    ctx.fill();
+    const th = 2 + 2 * pul;
+    ctx.fillStyle = COLORS.ink;
+    ctx.fillRect(x, y - th, w, th);
   }
 
-  // Short upward glows for notes the listener hears right now.
+  // A short accent column over keys heard right now and played right.
   _drawTrails(state, fy, bottom) {
     if (!state.heard) return;
     const ctx = this.ctx;
     for (const [m, info] of state.heard) {
       const k = this.keys.get(m);
-      if (!k) continue;
-      const col = info.kind === 'good' ? COLORS.mint : info.kind === 'bad' ? COLORS.coral : this.opts.noteColors ? noteColor(m) : COLORS.rh;
-      const g = ctx.createLinearGradient(0, bottom - 70, 0, bottom);
-      g.addColorStop(0, hexA(col, 0));
-      g.addColorStop(1, hexA(col, 0.45));
+      if (!k || info.kind !== 'good') continue;
+      const g = ctx.createLinearGradient(0, bottom - 60, 0, bottom);
+      g.addColorStop(0, 'rgba(20,122,69,0)');
+      g.addColorStop(1, 'rgba(20,122,69,0.22)');
       ctx.fillStyle = g;
-      ctx.fillRect(k.x + 1, Math.max(fy, bottom - 70), k.w - 2, Math.min(70, bottom - fy));
+      ctx.fillRect(k.x + 1, Math.max(fy, bottom - 60), k.w - 2, Math.min(60, bottom - fy));
     }
   }
 
+  // The keyboard: paper keys ruled in ink, black keys solid ink. A key played right fills with
+  // the accent; a wrong key is crossed out; the keys to play now are marked in accent.
   _drawKeyboard(state) {
     const ctx = this.ctx;
     const { x: kx, y, h, w } = this.L.kb;
     const hints = state.hints || new Map();
     const heard = state.heard || new Map();
-    const felt = 6;
     const bh = h * 0.6;
     const key = this.piece && this.piece.key;
-    ctx.fillStyle = COLORS.playhead;
-    roundRect(ctx, kx, y - 2, w, felt + 2, 3);
-    ctx.fill();
+    const nowP = performance.now();
     // The get-ready step (state.prep), or the hand guide kept on the keyboard while playing
-    // (state.guide: the same keys and finger numbers, without the brackets over the falling notes).
+    // (state.guide: the same keys and finger numbers, without the hand brackets).
     const prep = state.prep || state.guide || null;
+    const flash = (m) => {
+      const f = this.keyFlash.get(m);
+      if (!f) return 0;
+      const k = (nowP - f.t0) / 380;
+      if (k >= 1) {
+        this.keyFlash.delete(m);
+        return 0;
+      }
+      return 1 - k;
+    };
+    // key bed
+    ctx.fillStyle = COLORS.key;
+    ctx.fillRect(kx, y, w, h);
     const drawWhite = (m, k) => {
       const info = heard.get(m);
       const hint = this.opts.showHints ? hints.get(m) : null;
       const pk = prep ? prep.keys.get(m) : null;
-      const pressed = !!info;
-      const dy = pressed ? 3 : 0;
-      let fill = '#fff',
-        edge = COLORS.keyEdge;
-      if (pressed) {
-        if (info.kind === 'bad') [fill, edge] = ['#FFE3E6', COLORS.coralEdge];
-        else if (info.kind === 'good') [fill, edge] = this.opts.noteColors ? [noteColor(m, key), noteEdge(m, key)] : hint === 'L' ? [COLORS.lh, COLORS.lhEdge] : [COLORS.rh, COLORS.rhEdge];
-        else [fill, edge] = [COLORS.brandSoft, '#C9BCF5'];
-      } else if (pk) fill = pk.hand === 'L' ? '#D5F5F1' : COLORS.brandSoft;
-      else if (hint && !this.opts.noteColors) fill = hint === 'L' ? '#D5F5F1' : COLORS.brandSoft;
-      ctx.fillStyle = edge;
-      roundRect(ctx, k.x + 1.5, y + felt + dy, k.w - 3, h - felt - dy, [0, 0, 9, 9]);
-      ctx.fill();
-      ctx.fillStyle = fill;
-      roundRect(ctx, k.x + 1.5, y + felt - 2 + dy, k.w - 3, h - felt - 5, [0, 0, 9, 9]);
-      ctx.fill();
-      if (!pressed) {
-        const g = ctx.createLinearGradient(0, y + felt, 0, y + felt + 14);
-        g.addColorStop(0, 'rgba(42,35,70,0.07)');
-        g.addColorStop(1, 'rgba(42,35,70,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(k.x + 1.5, y + felt, k.w - 3, 14);
+      const fl = flash(m);
+      let fill = null;
+      if (info) fill = info.kind === 'good' ? COLORS.accent : info.kind === 'bad' ? COLORS.tint : COLORS.tint;
+      else if (fl > 0) fill = COLORS.accent;
+      else if (pk) fill = COLORS.tint;
+      if (fill) {
+        ctx.globalAlpha = !info && fl > 0 ? fl : 1;
+        ctx.fillStyle = fill;
+        ctx.fillRect(k.x, y, k.w, h);
+        ctx.globalAlpha = 1;
       }
-      if (pk && !pressed && k.w > 16) {
-        this._fingerDisc(m, k, pk, y + h - Math.min(14, k.w * 0.3) - 12, key);
+      // separator
+      ctx.fillStyle = COLORS.ink;
+      ctx.fillRect(Math.round(k.x), y, 1, h);
+      if (info && info.kind === 'bad' && k.w > 12) {
+        const cx = k.x + k.w / 2,
+          cy = y + h - Math.min(24, k.w * 0.6);
+        const r = Math.min(7, k.w * 0.2);
+        ctx.save();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - r, cy - r);
+        ctx.lineTo(cx + r, cy + r);
+        ctx.moveTo(cx + r, cy - r);
+        ctx.lineTo(cx - r, cy + r);
+        ctx.stroke();
+        ctx.restore();
         return;
       }
-      const showDisc = (hint && this.opts.showHints) || (pressed && info.kind === 'good');
-      if (showDisc && k.w > 16) {
-        const rr = Math.min(14, k.w * 0.3);
-        const cx = k.x + k.w / 2,
-          cy = y + h - rr - 12 + dy;
-        ctx.fillStyle = '#fff';
-        ctx.beginPath();
-        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-        ctx.fill();
-        if (!pressed) {
-          ctx.strokeStyle = this.opts.noteColors ? noteColor(m, key) : hint === 'L' ? COLORS.lh : COLORS.rh;
-          ctx.lineWidth = 3.5;
-          ctx.stroke();
+      if (pk && !info && k.w > 16) {
+        this._fingerDisc(m, k, pk, y + h - Math.min(15, k.w * 0.32) - 12, key);
+        return;
+      }
+      const good = info && info.kind === 'good';
+      if ((hint && !info) || good) {
+        // the key to play now: an accent bar along its foot, with its name
+        const cx = k.x + k.w / 2;
+        if (!good) {
+          ctx.fillStyle = COLORS.accent;
+          ctx.fillRect(k.x + 3, y + h - 7, k.w - 5, 4);
         }
-        ctx.fillStyle = COLORS.ink;
-        ctx.font = `600 ${Math.round(rr * 1.25)}px ${COLORS.fontDisplay}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(key ? noteName(m, key).replace(/-?\d+$/, '') : STEP_LETTERS[m % 12], cx, cy + 1);
+        if (k.w > 16) {
+          ctx.fillStyle = good ? COLORS.paper : COLORS.accent;
+          ctx.font = sans(Math.round(Math.min(18, k.w * 0.44)), 800);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(key ? noteName(m, key).replace(/-?\d+$/, '') : STEP_LETTERS[m % 12], cx, y + h - 12);
+        }
       } else if (m % 12 === 0 && k.w > 14) {
-        ctx.fillStyle = pressed ? COLORS.ink : '#A79B86';
-        ctx.font = `800 ${Math.round(Math.min(k.w * 0.34, 13))}px ${COLORS.font}`;
+        ctx.fillStyle = info ? COLORS.ink : COLORS.ink3;
+        ctx.font = mono(Math.round(Math.min(k.w * 0.32, 12)), 500);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(`C${m / 12 - 1}`, k.x + k.w / 2, y + h - 12 + dy);
+        ctx.fillText(`C${m / 12 - 1}`, k.x + k.w / 2, y + h - 8);
       }
     };
     const drawBlack = (m, k) => {
       const info = heard.get(m);
       const hint = this.opts.showHints ? hints.get(m) : null;
-      let top = '#3E3A78',
-        bottomCol = '#27244F';
-      if (info) {
-        const c = info.kind === 'bad' ? COLORS.coral : info.kind === 'good' ? (this.opts.noteColors ? noteColor(m, key) : COLORS.rh) : '#8F7BF5';
-        top = bottomCol = c;
-      } else if (prep && prep.keys.get(m)) top = bottomCol = prep.keys.get(m).hand === 'L' ? COLORS.lhEdge : COLORS.rhEdge;
-      else if (hint) top = bottomCol = this.opts.noteColors ? noteEdge(m, key) : hint === 'L' ? COLORS.lhEdge : COLORS.rhEdge;
-      ctx.fillStyle = '#1B1938';
-      roundRect(ctx, k.x, y + felt - 2, k.w, bh + 4, [0, 0, 6, 6]);
-      ctx.fill();
-      const g = ctx.createLinearGradient(0, y, 0, y + bh);
-      g.addColorStop(0, top);
-      g.addColorStop(1, bottomCol);
-      ctx.fillStyle = g;
-      roundRect(ctx, k.x + 1, y + felt - 3, k.w - 2, bh - 3, [0, 0, 6, 6]);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      roundRect(ctx, k.x + 4, y + felt + bh - 20, Math.max(1, k.w - 8), 5, 2.5);
-      ctx.fill();
+      const fl = flash(m);
+      let fill = COLORS.ink;
+      if (info) fill = info.kind === 'good' ? COLORS.accent : '#5C5D58';
+      ctx.fillStyle = fill;
+      ctx.fillRect(k.x, y, k.w, bh);
+      if (!info && fl > 0) {
+        ctx.globalAlpha = fl;
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(k.x, y, k.w, bh);
+        ctx.globalAlpha = 1;
+      }
       const pk = prep && !info ? prep.keys.get(m) : null;
-      if (pk && pk.finger && k.w > 10) {
-        ctx.fillStyle = '#fff';
-        ctx.font = `700 ${Math.round(Math.min(18, k.w * 0.62))}px ${COLORS.fontDisplay}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(pk.finger), k.x + k.w / 2, y + felt + bh - 34);
+      if (hint && !info) {
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(k.x + 2, y + bh - 9, k.w - 4, 5);
+      }
+      if (pk) {
+        // a key in the hand position: a paper ring, with the finger number
+        ctx.strokeStyle = pk.first ? COLORS.accent : COLORS.paper;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(k.x + 2, y + 2, k.w - 4, bh - 4);
+        if (pk.finger && k.w > 10) {
+          ctx.fillStyle = pk.first ? COLORS.accent : COLORS.paper;
+          ctx.font = sans(Math.round(Math.min(17, k.w * 0.62)), 800);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (pk.first) {
+            ctx.beginPath();
+            ctx.arc(k.x + k.w / 2, y + bh - 26, Math.min(11, k.w * 0.42), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = COLORS.paper;
+          }
+          ctx.fillText(String(pk.finger), k.x + k.w / 2, y + bh - 25);
+        }
       }
     };
     for (const [m, k] of this.keys) if (!k.black) drawWhite(m, k);
+    // frame: the fallboard line on top and the key bed's edge at the bottom
+    ctx.fillStyle = COLORS.ink;
+    ctx.fillRect(kx, y, w, 2);
+    ctx.fillRect(kx, y + h - 1, w, 1);
+    ctx.fillRect(kx + w - 1, y, 1, h);
     if (prep) this._prepGlow(prep, false);
     for (const [m, k] of this.keys) if (k.black) drawBlack(m, k);
     if (prep) {
@@ -1640,58 +1505,64 @@ export class Stage {
     }
   }
 
-  // Pulsing outline on the first notes to play (white keys under the black ones).
+  // A pulsing accent outline on the first keys to play (white keys under the black ones).
   _prepGlow(prep, black) {
     const ctx = this.ctx;
     const { y } = this.L.kb;
-    const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * 5);
+    const pulse = this.reduced ? 1 : 0.5 + 0.5 * Math.sin((performance.now() / 1000) * 4);
     for (const [m, pk] of prep.keys) {
       const k = this.keys.get(m);
       if (!pk.first || !k || k.black !== black) continue;
-      const col = prep.anyKey != null ? COLORS.sun : pk.hand === 'L' ? COLORS.lh : COLORS.rh;
       const bh = this.L.kb.h * (k.black ? 0.6 : 1);
-      ctx.strokeStyle = hexA(col, 0.45 + 0.45 * pulse);
-      ctx.lineWidth = 3 + 3 * pulse;
-      roundRect(ctx, k.x - 1, y + 2, k.w + 2, bh - 4, [4, 4, 10, 10]);
-      ctx.stroke();
+      ctx.strokeStyle = COLORS.accent;
+      ctx.globalAlpha = 0.45 + 0.55 * pulse;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(k.x + 1.5, y + 3.5, k.w - 3, bh - 5);
+      ctx.globalAlpha = 1;
     }
   }
 
-  // A white key in the "get ready" hand position: finger number in a disc of the hand's colour,
-  // with the note's letter above it.
+  // A white key in the "get ready" hand position: the finger number in an ink circle (accent and
+  // filled on the key to start on), with the note's letter above it.
   _fingerDisc(m, k, pk, cy, key) {
     const ctx = this.ctx;
-    const col = pk.hand === 'L' ? COLORS.lh : COLORS.rh;
-    const rr = Math.min(15, k.w * 0.32);
+    const rr = Math.min(14, k.w * 0.32);
     const cx = k.x + k.w / 2;
-    ctx.fillStyle = pk.finger ? col : '#fff';
-    ctx.beginPath();
-    ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-    ctx.fill();
-    if (!pk.finger) {
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
+    const letter = key ? noteName(m, key).replace(/-?\d+$/, '') : STEP_LETTERS[m % 12];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = pk.finger ? '#fff' : COLORS.ink;
-    ctx.font = `700 ${Math.round(rr * 1.25)}px ${COLORS.fontDisplay}`;
-    ctx.fillText(pk.finger ? String(pk.finger) : key ? noteName(m, key).replace(/-?\d+$/, '') : STEP_LETTERS[m % 12], cx, cy + 1);
     if (pk.finger) {
-      ctx.fillStyle = COLORS.ink;
-      ctx.font = `800 ${Math.round(Math.min(16, k.w * 0.3))}px ${COLORS.font}`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      if (pk.first) {
+        ctx.fillStyle = COLORS.accent;
+        ctx.fill();
+      } else {
+        ctx.fillStyle = COLORS.key;
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.fillStyle = pk.first ? COLORS.paper : COLORS.ink;
+      ctx.font = sans(Math.round(rr * 1.2), 800);
+      ctx.fillText(String(pk.finger), cx, cy + 1);
+      ctx.fillStyle = COLORS.ink2;
+      ctx.font = sans(Math.round(Math.min(16, k.w * 0.32)), 700);
       ctx.textBaseline = 'bottom';
-      ctx.fillText(key ? noteName(m, key).replace(/-?\d+$/, '') : STEP_LETTERS[m % 12], cx, cy - rr - 5);
+      ctx.fillText(letter, cx, cy - rr - 5);
+    } else {
+      ctx.fillStyle = pk.first ? COLORS.accent : COLORS.ink;
+      ctx.font = sans(Math.round(rr * 1.2), 800);
+      ctx.fillText(letter, cx, cy + 1);
     }
   }
 
-  // "Get ready" extras: a bracket naming each hand over its position, an "ANY KEY" tag for
-  // rhythm drills and a "middle C" flag for beginners.
+  // "Get ready" extras: a hairline bracket naming each hand over its position, an "ANY KEY" flag
+  // for rhythm drills and a "MIDDLE C" flag for beginners.
   _drawPrep(prep) {
     const ctx = this.ctx;
     const { y } = this.L.kb;
-    // Bracket per hand above its keys.
     const byHand = new Map();
     for (const [m, pk] of prep.keys) {
       const k = this.keys.get(m);
@@ -1701,66 +1572,58 @@ export class Stage {
       b.x1 = Math.max(b.x1, k.x + k.w);
       byHand.set(pk.hand, b);
     }
-    const by = y - 34;
+    const by = y - 30;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const [hand, b] of byHand) {
       if (prep.anyKey != null) break;
-      const col = hand === 'L' ? COLORS.lh : COLORS.rh;
       const label = hand === 'L' ? 'LEFT HAND' : 'RIGHT HAND';
-      ctx.font = `800 13px ${COLORS.font}`;
-      const lw = ctx.measureText(label).width + 22;
+      ctx.font = mono(12, 500);
+      const lw = ctx.measureText(label).width + 16;
       const x0 = b.x0 + 3;
       const x1 = Math.max(b.x1 - 3, x0 + lw);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 3;
-      ctx.lineCap = 'round';
+      ctx.strokeStyle = COLORS.ink;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(x0, by + 18);
-      ctx.lineTo(x0, by + 11);
-      ctx.lineTo(x1, by + 11);
-      ctx.lineTo(x1, by + 18);
+      ctx.moveTo(x0, by + 20);
+      ctx.lineTo(x0, by + 12);
+      ctx.lineTo(x1, by + 12);
+      ctx.lineTo(x1, by + 20);
       ctx.stroke();
       const cx = (x0 + x1) / 2;
-      ctx.fillStyle = col;
-      roundRect(ctx, cx - lw / 2, by, lw, 22, 11);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.fillText(label, cx, by + 11.5);
+      ctx.fillStyle = COLORS.paper;
+      ctx.fillRect(cx - lw / 2, by + 2, lw, 20);
+      ctx.fillStyle = COLORS.ink;
+      ctx.fillText(label, cx, by + 12.5);
     }
     if (prep.anyKey != null) {
       const k = this.keys.get(prep.anyKey);
-      if (k) this._flag(k.x + k.w / 2, by, 'ANY KEY', COLORS.sun, COLORS.ink);
+      if (k) this._flag(k.x + k.w / 2, by, 'ANY KEY', true);
     }
     if (prep.middleC && this.keys.get(60) && !(prep.keys.has(60) && prep.anyKey == null)) {
       const k = this.keys.get(60);
-      this._flag(k.x + k.w / 2, by, 'MIDDLE C', '#fff', COLORS.ink, COLORS.inkSoft);
+      this._flag(k.x + k.w / 2, by, 'MIDDLE C', false);
     }
   }
 
-  _flag(cx, y, text, bg, ink, stroke) {
+  _flag(cx, y, text, now) {
     const ctx = this.ctx;
-    ctx.font = `800 13px ${COLORS.font}`;
-    const w = ctx.measureText(text).width + 22;
-    ctx.fillStyle = bg;
-    roundRect(ctx, cx - w / 2, y, w, 22, 11);
-    ctx.fill();
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
+    ctx.font = mono(12, 500);
+    const w = ctx.measureText(text).width + 16;
+    const col = now ? COLORS.accent : COLORS.ink;
+    ctx.fillStyle = COLORS.paper;
+    ctx.fillRect(cx - w / 2, y + 2, w, 20);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cx - w / 2 + 0.75, y + 2.75, w - 1.5, 18.5);
     ctx.beginPath();
-    ctx.moveTo(cx - 6, y + 21);
-    ctx.lineTo(cx + 6, y + 21);
-    ctx.lineTo(cx, y + 29);
-    ctx.closePath();
-    ctx.fillStyle = bg;
-    ctx.fill();
-    ctx.fillStyle = ink;
+    ctx.moveTo(cx, y + 22);
+    ctx.lineTo(cx, y + 30);
+    ctx.stroke();
+    ctx.fillStyle = col;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, y + 11.5);
+    ctx.fillText(text, cx, y + 12.5);
   }
 }
 
@@ -1770,43 +1633,4 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), r);
   else ctx.rect(x, y, w, h);
-}
-
-// '#RRGGBB' + alpha -> rgba()
-function hexA(hex, a) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-
-// A 4-point sparkle centred at (x, y).
-function sparkle(ctx, x, y, r) {
-  const q = r * 0.3;
-  ctx.beginPath();
-  ctx.moveTo(x, y - r);
-  ctx.lineTo(x + q, y - q);
-  ctx.lineTo(x + r, y);
-  ctx.lineTo(x + q, y + q);
-  ctx.lineTo(x, y + r);
-  ctx.lineTo(x - q, y + q);
-  ctx.lineTo(x - r, y);
-  ctx.lineTo(x - q, y - q);
-  ctx.closePath();
-  ctx.fill();
-}
-
-// A small arrow for the meter labels (dir -1 = left / early, +1 = right / late).
-function arrow(ctx, x, y, dir, color) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.5;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x + 5 * dir * -1, y);
-  ctx.lineTo(x + 5 * dir, y);
-  ctx.moveTo(x + 1 * dir, y - 4);
-  ctx.lineTo(x + 5 * dir, y);
-  ctx.lineTo(x + 1 * dir, y + 4);
-  ctx.stroke();
-  ctx.restore();
 }

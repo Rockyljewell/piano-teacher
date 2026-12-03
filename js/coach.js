@@ -89,7 +89,7 @@ const HAND = { R: 'right', L: 'left' };
 
 export const DEFAULT_SETTINGS = {
   showStaff: true,
-  showFalling: true,
+  showFalling: 'auto', // falling notes: 'auto' (levels 1-8), 'always' or false (true from older saves = auto)
   showNames: 'auto',
   showFingers: true,
   showHints: true,

@@ -7,12 +7,13 @@ import { generate, generateRhythm } from '../music/generator.js';
 import { songPiece } from '../music/songs.js';
 import { levelInfo } from '../music/curriculum.js';
 import { noteName, chordName, Key } from '../music/theory.js';
-import { icon, pip } from './brand.js';
+import { icon } from './brand.js';
 import { wantsPrep, enterPrep, cancelPrep, prepNote, prepDrawState, placePrep, guideDrawState } from './prep.js';
 import { ViewGlide } from './glide.js';
 
-// Grade colours (docs/brand/playful/spec.md): Perfect = sun, Great = mint, early = blue, late = orange.
-export const GRADE_COLORS = { perfect: '#FFC23D', great: '#20C07A', early: '#2F9BFF', late: '#FF9A2E', wrong: '#FF5A6A' };
+// Grades are drawn on the notation in ink and one accent (js/render/stage.js): a note on time is
+// accent, an early or late one is accent with a hairline to where it was played, a wrong one ink.
+export const GRADE_COLORS = { perfect: '#147A45', great: '#147A45', early: '#101110', late: '#101110', wrong: '#101110' };
 export function gradeColor(grade, errMs = 0) {
   if (grade === 'perfect') return GRADE_COLORS.perfect;
   if (grade === 'great') return GRADE_COLORS.great;
@@ -53,12 +54,21 @@ export function stageOptions(level) {
   const st = coach.settings;
   return {
     showStaff: st.showStaff,
-    showFalling: st.showFalling,
+    showFalling: fallingFor(st.showFalling, level),
     showNames: coach.showNames(level),
     showFingers: st.showFingers,
     showHints: st.showHints,
-    noteColors: st.noteColors === 'auto' ? level <= 16 : !!st.noteColors,
+    noteColors: false, // (pitch is never shown by colour: staff position and note names do that)
   };
+}
+
+// Falling notes: on for the beginner stage (levels 1-8, while reading is new), off from level 9.
+// 'auto' is the default; the old default (true) counts as auto, an explicit "off" stays off.
+export const FALLING_UNTIL = 8;
+export function fallingFor(v, level) {
+  if (v === 'auto' || v === true || v == null) return level <= FALLING_UNTIL;
+  if (v === 'always') return true;
+  return false;
 }
 
 function modeLabel(act) {
@@ -128,7 +138,7 @@ export function play(piece, act) {
     loop();
   } else {
     startSession(mode);
-    // No "get ready" step: Pip's lesson tip shows during the count-in instead.
+    // No "get ready" step: the lesson tip shows during the count-in instead.
     if ((act.plan || act.keyFlow) && !act.demoFirst && (act.coachLine || act.tip)) {
       showCoachCard({ eyebrow: modeLabel(act), title: act.label || '', text: [act.coachLine, act.tip].filter(Boolean).join(' '), pose: 'hello', until: 'go' });
     }
@@ -377,7 +387,7 @@ $('#feedback-pop').addEventListener('animationend', (e) => {
 
 app.flash = flash;
 
-// ---- Pip's card over the falling notes: lesson tips, "let's try bar 3 again", the offer -------
+// ---- The coach card over the falling notes: lesson tips, "let's try bar 3 again", the offer -------
 const LOOP_TIPS = [
   'Read the bar during the count-in, before you play.',
   'Slow and steady: every note, right on the beat.',
@@ -387,7 +397,7 @@ const LOOP_TIPS = [
 export function showCoachCard({ eyebrow = '', title = '', text = '', pose = 'hello', actions = '', until = null, ms = 0 } = {}) {
   const el = $('#coach-card');
   clearTimeout(S.coachTimer);
-  el.innerHTML = `<div class="cc-pip">${pip(pose, 70)}</div><div class="cc-body">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ''}<div class="cc-title">${esc(title)}</div>${text ? `<div class="cc-text">${esc(text)}</div>` : ''}</div>${actions ? `<div class="cc-actions">${actions}</div>` : ''}`;
+  el.innerHTML = `<div class="cc-body">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ''}<div class="cc-title">${esc(title)}</div>${text ? `<div class="cc-text">${esc(text)}</div>` : ''}</div>${actions ? `<div class="cc-actions">${actions}</div>` : ''}`;
   el.classList.toggle('offer', !!actions);
   el.classList.remove('hidden', 'leave');
   void el.offsetWidth;
@@ -424,7 +434,7 @@ function esc(t) {
   return String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
 
-// A bar played again: say so kindly, with a short tip (Pip's level tips and a few general ones).
+// A bar played again: say so kindly, with a short tip (the level's tips and a few general ones).
 function onLoop(ev) {
   const act = S.activity || {};
   const n = ev.attempt || 2;
@@ -784,6 +794,8 @@ export function loop() {
       wrongMarks,
       loopBar: bandState(s, li, wall),
       lookaheadSec: coach.settings.lookaheadSec,
+      spb: s.spb,
+      profile: s.profile,
       timingMeter: !waiting && !S.piece.waitOnly && !S.demo ? { profile: s.profile, recent: S.timingRecent, last: S.timingLast } : null,
       streak: S.demo ? 0 : S.combo,
       guide: S.demo ? null : guideDrawState(S.piece, S.activity || {}, s.beat, hints),
@@ -945,7 +957,8 @@ function fillViewMenu() {
 $('#view-menu').addEventListener('change', (e) => {
   const k = e.target.dataset.opt;
   if (!k) return;
-  const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (k === 'showFalling') v = v ? 'always' : false; // (a choice made here holds at every level)
   coach.setSetting(k, v);
   if (k === 'repeatBars' && S.session && !S.demo) {
     const s = S.session;
@@ -1016,7 +1029,7 @@ export function startFreePlay() {
     S.activity = null;
     S.history = [];
     show('play');
-    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: true });
+    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: false });
     stage.setPiece(null, [21, 108]);
     requestAnimationFrame(() => resizeStage());
     $('#hud-title').textContent = 'Free play';
@@ -1034,7 +1047,7 @@ export function startFreePlay() {
 }
 app.startFreePlay = startFreePlay;
 
-const IDLE = `<div class="fd-idle">${pip('listen', 110)}<div class="bubble tail-left">I'm listening… play anything!</div></div>`;
+const IDLE = `<div class="fd-idle"><span class="fd-live" aria-hidden="true"><i></i><i></i><i></i></span><p class="bubble">I'm listening. Play anything.</p></div>`;
 function drawFree() {
   const heard = new Map();
   for (const [m] of audio.heard) heard.set(m, { kind: 'neutral' });
