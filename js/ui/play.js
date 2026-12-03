@@ -59,7 +59,17 @@ export function stageOptions(level) {
     showFingers: st.showFingers,
     showHints: st.showHints,
     noteColors: false, // (pitch is never shown by colour: staff position and note names do that)
+    minKeyW: touchKeyW(),
   };
+}
+
+// On a phone the on-screen keys are for playing: white keys at least this wide (the keyboard
+// then shows a window of the range that follows the music; see Stage). 0 = fit the whole range.
+export function touchKeyW() {
+  const w = window.innerWidth,
+    h = window.innerHeight;
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  return w < 700 || (coarse && Math.min(w, h) < 600) ? 38 : 0;
 }
 
 // Falling notes: on for the beginner stage (levels 1-8, while reading is new), off from level 9.
@@ -153,6 +163,7 @@ export function play(piece, act) {
 app.play = play;
 
 function resizeStage() {
+  stage.opts.minKeyW = touchKeyW(); // (a phone turned on its side fits more keys)
   stage.resize();
   placeStrip();
   placePrep();
@@ -164,10 +175,13 @@ function placeStrip() {
   const L = stage.L;
   const strip = $('#status-strip');
   if (!L || !L.strip) return;
-  strip.style.top = `${Math.round(L.strip.y + (L.strip.h - 36) / 2)}px`;
-  // the count-in sits in the middle of the falling-notes lane
-  if (L.fall && L.fall.h > 200) $('#countdown').style.top = `${Math.round(L.fall.y + L.fall.h * 0.46)}px`;
-  else $('#countdown').style.top = '';
+  strip.style.top = `${Math.round(L.strip.y + (L.strip.h - (strip.offsetHeight || 36)) / 2)}px`;
+  // the count-in sits in the middle of the falling-notes lane, or else over the staff: never on
+  // the keys (on a phone they are what you play)
+  const cd = $('#countdown');
+  if (L.fall && L.fall.h > 200) cd.style.top = `${Math.round(L.fall.y + L.fall.h * 0.46)}px`;
+  else if (L.staff && L.staff.h > 120) cd.style.top = `${Math.round(L.staff.y + L.staff.h / 2)}px`;
+  else cd.style.top = `${Math.round((L.mini && L.mini.h ? L.mini.y : L.kb.y) / 2)}px`;
 }
 
 // Play the piece again from the top: Restart in the pause menu and "Try again" on the results.
@@ -972,15 +986,27 @@ $('#view-menu').addEventListener('change', (e) => {
 
 // ---- input: on-screen keys and computer keyboard --------------------------------------------
 const touches = new Map();
+const panning = new Set(); // pointers dragging the keyboard window (phones: the minimap over the keys)
 $('#stage').addEventListener('pointerdown', (e) => {
   const r = e.currentTarget.getBoundingClientRect();
+  if (stage.inMinimap(e.clientX - r.left, e.clientY - r.top)) {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    panning.add(e.pointerId);
+    stage.panTo(e.clientX - r.left);
+    return;
+  }
   const m = stage.keyAt(e.clientX - r.left, e.clientY - r.top);
   if (m == null) return;
   e.currentTarget.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, m);
   audio.ensureContext().then(() => audio.noteOn(m, audio.now(), 0.7, 'touch'));
 });
+$('#stage').addEventListener('pointermove', (e) => {
+  if (!panning.has(e.pointerId)) return;
+  stage.panTo(e.clientX - e.currentTarget.getBoundingClientRect().left);
+});
 const endTouch = (e) => {
+  panning.delete(e.pointerId);
   const m = touches.get(e.pointerId);
   if (m == null) return;
   touches.delete(e.pointerId);
@@ -1029,7 +1055,7 @@ export function startFreePlay() {
     S.activity = null;
     S.history = [];
     show('play');
-    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: false });
+    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: false, minKeyW: touchKeyW() });
     stage.setPiece(null, [21, 108]);
     requestAnimationFrame(() => resizeStage());
     $('#hud-title').textContent = 'Free play';
