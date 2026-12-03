@@ -49,7 +49,7 @@ const MIC_TEXT = {
   error: 'Could not open',
   denied: 'Blocked in Settings',
 };
-const HOLD_TEXT = { voice: 'Pip talking', demo: 'playing a demo', sfx: 'a sound effect', touch: 'an on-screen key', muted: 'muted', app: 'app sound' };
+const HOLD_TEXT = { voice: 'the coach talking', demo: 'playing a demo', sfx: 'a sound effect', touch: 'an on-screen key', muted: 'muted', app: 'app sound' };
 
 // ---- open / close ----------------------------------------------------------------------------
 

@@ -8,9 +8,10 @@ import { keyLesson } from '../music/keylesson.js';
 import { isBlack } from '../music/theory.js';
 import { STAGE_VARS, stageOf } from './screens.js';
 
+// Both hands in ink (their names tell them apart); accent marks the note sounding now (CSS .on).
 const HAND = {
-  R: { name: 'Right hand', c: '#6F4BF2', soft: '#E9E2FF', ink: '#4A2FC2' },
-  L: { name: 'Left hand', c: '#14B8A6', soft: '#D3F4EF', ink: '#0B7568' },
+  R: { name: 'Right hand', c: '#101110', soft: '#E9E8E2', ink: '#101110' },
+  L: { name: 'Left hand', c: '#101110', soft: '#E9E8E2', ink: '#101110' },
 };
 const WHITE_PC = [0, 2, 4, 5, 7, 9, 11];
 const wIndex = (m) => Math.floor(m / 12) * 7 + WHITE_PC.indexOf((isBlack(m) ? m - 1 : m) % 12) + (isBlack(m) ? 0.5 : 0);
@@ -36,7 +37,7 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
   const owner = new Map(notes.map((n, i) => [n.midi, { ...n, i }]));
   const movedAt = new Map(moves.map((m) => [m.at, m]));
   const KH = Z.kh;
-  let bed = `<rect x="2" y="6" width="${(b - a + 1) * Z.wk + 4}" height="${KH}" rx="8" fill="#E6D6BC"/>`;
+  let bed = `<rect x="4" y="2" width="${(b - a + 1) * Z.wk}" height="${KH}" fill="#FCFBF8" stroke="#101110" stroke-width="1.5"/>`;
   let whites = '',
     blacks = '',
     labels = '',
@@ -46,11 +47,11 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
   for (let w = a; w <= b; w++) {
     const m = wMidi(w);
     const own = owner.get(m);
-    whites += `<rect class="kb-k" data-m="${m}" x="${X(w) + 1}" y="2" width="${Z.wk - 2}" height="${KH}" rx="6" fill="${own ? H.soft : '#fff'}" stroke="#E6D6BC" stroke-width="1.5"/>`;
+    whites += `<rect class="kb-k" data-m="${m}" x="${X(w)}" y="2" width="${Z.wk}" height="${KH}" fill="${own ? H.soft : '#FCFBF8'}" stroke="#101110" stroke-width="1"/>`;
     const bm = m + 1;
     if (isBlack(bm) && w < b) {
       const bo = owner.get(bm);
-      blacks += `<rect class="kb-k kb-b" data-m="${bm}" x="${X(w) + Z.wk - Z.bk / 2}" y="1" width="${Z.bk}" height="${Z.bh}" rx="4" fill="${bo ? H.c : '#2E2B5F'}"/>`;
+      blacks += `<rect class="kb-k kb-b" data-m="${bm}" x="${X(w) + Z.wk - Z.bk / 2}" y="2" width="${Z.bk}" height="${Z.bh}" fill="#101110"/>`;
       if (bo) blackLabelX.push(X(w) + Z.wk);
     }
   }
@@ -58,11 +59,11 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
   // Note names under the keys: the notes played in colour, the other white keys faint.
   for (let w = a; w <= b; w++) {
     const m = wMidi(w);
-    if (owner.has(m)) labels += `<text x="${kx(m)}" y="${KH + 26}" text-anchor="middle" font-size="${Z.font + 2}" font-weight="900" fill="${H.ink}">${esc(owner.get(m).name)}</text>`;
-    else if (!blackLabelX.some((x) => Math.abs(x - kx(m)) < Z.wk / 2 + 2)) labels += `<text x="${kx(m)}" y="${KH + 26}" text-anchor="middle" font-size="${Z.font}" font-weight="700" fill="#B8AE9A">${LETTER(m)}</text>`;
+    if (owner.has(m)) labels += `<text x="${kx(m)}" y="${KH + 26}" text-anchor="middle" font-size="${Z.font + 2}" font-weight="800" fill="#101110">${esc(owner.get(m).name)}</text>`;
+    else if (!blackLabelX.some((x) => Math.abs(x - kx(m)) < Z.wk / 2 + 2)) labels += `<text x="${kx(m)}" y="${KH + 26}" text-anchor="middle" font-size="${Z.font}" font-weight="500" fill="#6A6B65">${LETTER(m)}</text>`;
   }
   for (const n of notes) {
-    if (isBlack(n.midi)) labels += `<text x="${kx(n.midi)}" y="${KH + 26}" text-anchor="middle" font-size="${Z.font + 2}" font-weight="900" fill="${H.ink}">${esc(n.name)}</text>`;
+    if (isBlack(n.midi)) labels += `<text x="${kx(n.midi)}" y="${KH + 26}" text-anchor="middle" font-size="${Z.font + 2}" font-weight="800" fill="#101110">${esc(n.name)}</text>`;
   }
   notes.forEach((n, i) => {
     const blk = isBlack(n.midi);
@@ -71,9 +72,9 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
     const r = blk ? Z.r - 3 : Z.r;
     const mv = movedAt.get(i);
     discs += `<g class="kb-note" data-i="${i}" style="--k:${i}">
-      ${mv ? `<circle cx="${cx}" cy="${cy}" r="${r + 6}" fill="none" stroke="#E09A0B" stroke-width="3.5" stroke-dasharray="5 3"/>` : ''}
-      <circle class="kb-disc" cx="${cx}" cy="${cy}" r="${r}" fill="${blk ? '#fff' : H.c}" ${blk ? `stroke="${H.c}" stroke-width="3"` : ''}/>
-      <text x="${cx}" y="${cy + Z.r * 0.36}" text-anchor="middle" font-size="${Z.r * 1.15}" font-weight="900" fill="${blk ? H.c : '#fff'}">${n.finger ?? ''}</text></g>`;
+      ${mv ? `<circle cx="${cx}" cy="${cy}" r="${r + 6}" fill="none" stroke="#101110" stroke-width="1.5" stroke-dasharray="4 3"/>` : ''}
+      <circle class="kb-disc" cx="${cx}" cy="${cy}" r="${r}" fill="#FCFBF8" stroke="#101110" stroke-width="1.5"/>
+      <text class="kb-fn" x="${cx}" y="${cy + Z.r * 0.36}" text-anchor="middle" font-size="${Z.r * 1.15}" font-weight="800" fill="#101110">${n.finger ?? ''}</text></g>`;
   });
   // Where the hand moves: an arrow under the keys from the finger that stays to the one that lands.
   const y0 = KH + 40;
@@ -83,13 +84,13 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
     const mid = (x1 + x2) / 2;
     const label = mv.kind === 'under' ? 'thumb under' : `${mv.to} over thumb`;
     const pw = label.length * 8.2 + 22;
-    arcs += `<g class="kb-move"><path d="M${x1} ${y0} C${x1} ${y0 + 26} ${x2} ${y0 + 26} ${x2} ${y0 + 4}" fill="none" stroke="#E09A0B" stroke-width="3.5" stroke-linecap="round"/>
-      <path d="M${x2 - 7} ${y0 + 12} L${x2} ${y0 + 3} L${x2 + 7} ${y0 + 12}" fill="none" stroke="#E09A0B" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <rect x="${mid - pw / 2}" y="${y0 + 32}" width="${pw}" height="26" rx="13" fill="#FFC23D"/><text x="${mid}" y="${y0 + 50}" text-anchor="middle" font-size="14" font-weight="900" fill="#2A2346">${esc(label)}</text></g>`;
+    arcs += `<g class="kb-move"><path d="M${x1} ${y0} C${x1} ${y0 + 26} ${x2} ${y0 + 26} ${x2} ${y0 + 4}" fill="none" stroke="#101110" stroke-width="1.5"/>
+      <path d="M${x2 - 6} ${y0 + 11} L${x2} ${y0 + 3} L${x2 + 6} ${y0 + 11}" fill="none" stroke="#101110" stroke-width="1.5"/>
+      <rect x="${mid - pw / 2}" y="${y0 + 34}" width="${pw}" height="22" fill="#F6F5F1"/><text x="${mid}" y="${y0 + 49}" text-anchor="middle" font-size="12" font-family="IBM Plex Mono, monospace" letter-spacing=".06em" fill="#101110">${esc(label.toUpperCase())}</text></g>`;
   }
   const width = (b - a + 1) * Z.wk + 8;
   const height = KH + 38 + (moves.length ? 70 : 8);
-  return `<svg class="kb" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${H.name}: ${notes.map((n) => `${n.name} finger ${n.finger}`).join(', ')}`)}" font-family="Nunito, system-ui, sans-serif">${bed}${whites}${blacks}${labels}${arcs}${discs}</svg>`;
+  return `<svg class="kb" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${H.name}: ${notes.map((n) => `${n.name} finger ${n.finger}`).join(', ')}`)}" font-family="Archivo, system-ui, sans-serif">${bed}${whites}${blacks}${labels}${arcs}${discs}</svg>`;
 }
 
 // ---- state ------------------------------------------------------------------------------------
@@ -112,7 +113,7 @@ function renderTabs() {
 function renderToolbar() {
   const L = K.lesson;
   const chip = (attr, val, label, on) => `<button class="chip${on ? ' on' : ''}" data-${attr}="${val}" aria-pressed="${on}">${label}</button>`;
-  const hands = L.hands.length > 1 ? L.hands.map((h) => chip('hand', h, `<span class="dot" style="background:${HAND[h].c}"></span>${HAND[h].name}`, K.hand === h)).join('') : '';
+  const hands = L.hands.length > 1 ? L.hands.map((h) => chip('hand', h, HAND[h].name, K.hand === h)).join('') : '';
   let html = '';
   if (K.tab === 'scale') html = `${hands}<span class="key-sep"></span>${chip('dir', 'up', `${icon('up', 16)} Going up`, K.dir === 'up')}${chip('dir', 'down', `${icon('down', 16)} Coming down`, K.dir === 'down')}`;
   else if (K.tab === 'chords') html = hands;
@@ -160,7 +161,7 @@ function renderBoard() {
     seq.innerHTML = seqHtml(run);
     seq.classList.remove('hidden');
     words.innerHTML = `${esc(run.words.text)}${L.scaleNote ? `<br><span class="key-note">${esc(L.scaleNote)}</span>` : ''}`;
-    // (the finger row and Pip say it; the sentence stays for screen readers, and the note for minor keys shows)
+    // (the finger row and the coach say it; the sentence stays for screen readers, and the note for minor keys shows)
     words.classList.toggle('sr', !L.scaleNote);
   } else {
     board.innerHTML = L.chords
@@ -190,7 +191,7 @@ function render() {
   renderFoot();
 }
 
-// Pip's line for what is on screen (shown in the bubble and spoken).
+// The coach's line for what is on screen (shown in the bubble and spoken).
 function lineFor() {
   const L = K.lesson;
   if (K.tab === 'position') return `${L.intro.say} ${L.positionSay}`;

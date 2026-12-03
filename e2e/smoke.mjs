@@ -113,6 +113,7 @@ async function getReady(byNote) {
     await page.evaluate(() => {
       const { audio } = window.__maestro;
       const first = window.__maestro.app.prepStarts();
+      if (!first.length) return; // (the fake mic's middle C started it meanwhile: the hands-free path)
       audio.noteOn(first[0], audio.now(), 0.7, 'touch');
       setTimeout(() => audio.noteOff(first[0], audio.now(), 'touch'), 150);
     });

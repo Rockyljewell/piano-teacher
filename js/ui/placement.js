@@ -2,7 +2,7 @@
 import { $, $$, S, app, coach, esc, screen, show, say, sfx, rise } from './core.js';
 import { EXPERIENCE } from '../placement.js';
 import { levelInfo, STAGES } from '../music/curriculum.js';
-import { bars, icon, confetti } from './brand.js';
+import { bars, icon } from './brand.js';
 
 export function startPlacementFlow() {
   app.withListening(() => show('placement'));
@@ -18,7 +18,7 @@ screen('placement', {
     $('#placement-note').textContent = "Pick one, then I'll listen to a few short pieces for both hands to find your level.";
     $('#exp-options').innerHTML = EXPERIENCE.map(
       (e, i) => `<button class="exp-option" data-exp="${e.id}" role="radio" aria-checked="false" style="--i:${i}">
-        <span class="ico">${bars(i + 1, 34)}</span>
+        <span class="ico">${bars(i + 1, 30)}</span>
         <span><b>${esc(e.label)}</b><small>${esc(e.detail)}</small></span>
         <span class="radio"></span></button>`,
     ).join('');
@@ -37,7 +37,7 @@ $('#exp-options').addEventListener('click', (e) => {
     x.classList.toggle('picked', on);
     x.classList.toggle('just-on', on);
     x.setAttribute('aria-checked', String(on));
-    x.querySelector('.radio').innerHTML = on ? icon('check', 18) : '';
+    x.querySelector('.radio').innerHTML = on ? icon('check', 16) : '';
   }
   $('#btn-exp-go').disabled = false;
   setTimeout(() => b.classList.remove('just-on'), 300);
@@ -72,12 +72,11 @@ export function showPlacementReveal(pr) {
 }
 app.showPlacementReveal = showPlacementReveal;
 
-let stopConfetti = () => {};
 screen('reveal', {
   enter(pr) {
     const lv = levelInfo(pr.level);
     const stage = STAGES.find((s) => lv.n >= s.from && lv.n <= s.to);
-    $('#reveal-level').textContent = String(lv.n);
+    $('#reveal-level').textContent = String(lv.n).padStart(2, '0');
     $('#reveal-stage').textContent = stage ? stage.name : '';
     $('#reveal-headline').textContent = `You're starting at Level ${lv.n}`;
     $('#reveal-title').textContent = `${lv.title} · ${stage ? stage.name : ''} stage`;
@@ -85,20 +84,21 @@ screen('reveal', {
     const tests = pr.tests || [];
     const avg = tests.length ? Math.round(tests.reduce((a, t) => a + t.score, 0) / tests.length) : 0;
     const facts = [
-      [icon('check', 16), `${tests.length} test${tests.length === 1 ? '' : 's'}`],
-      [icon('target', 16), `${avg}% average`],
+      ['Tests', String(tests.length)],
+      ['Average', `${avg}%`],
     ];
-    if (pr.estimate) facts.push([icon('levels', 16), `Skill ≈ levels ${pr.estimate.low}–${pr.estimate.high}`]);
-    $('#reveal-tests').innerHTML = facts.map(([ic, t]) => `<span class="fact"><i>${ic}</i>${esc(t)}</span>`).join('');
-    // 40 dots in 5 stages: everything below the start level is unlocked.
+    if (pr.estimate) facts.push(['Skill', `Levels ${pr.estimate.low}–${pr.estimate.high}`]);
+    $('#reveal-tests').innerHTML = facts.map(([k, v]) => `<span class="fact"><span class="label">${esc(k)}</span><b>${esc(v)}</b></span>`).join('');
+    // The 40 levels as a ruler, five stages: the ticks below your level draw in one after
+    // another (unlocked), then yours rises in accent (the motion says "everything up to here").
     let k = 0;
     $('#reveal-strip').innerHTML = STAGES.map((st) => {
       let dots = '';
-      for (let n = st.from; n <= st.to; n++, k++) dots += `<i class="${n < lv.n ? 'got' : n === lv.n ? 'here' : ''}" style="--k:${k}">${n === lv.n ? n : ''}</i>`;
-      return `<div class="grp"><div class="dots">${dots}</div><small>${esc(st.name)}</small></div>`;
+      for (let n = st.from; n <= st.to; n++, k++) dots += `<i class="${n < lv.n ? 'got' : n === lv.n ? 'here' : ''}" style="--k:${k}"></i>`;
+      return `<div class="grp"><div class="dots">${dots}</div><small class="label">${esc(st.name)}</small></div>`;
     }).join('');
     $('#reveal-range').textContent = lv.n > 1 ? `Levels 1–${lv.n - 1} are unlocked too: revisit them any time from All levels.` : 'We start with the very first notes, one short lesson at a time.';
-    $('#btn-reveal-go').innerHTML = `${icon('play', 26)} Start Level ${lv.n}`;
+    $('#btn-reveal-go').innerHTML = `${icon('play', 18)} Start Level ${lv.n}`;
     $('#btn-reveal-go').onclick = () => {
       sfx('tap');
       app.runActivity(coach.nextActivity());
@@ -110,13 +110,6 @@ screen('reveal', {
       app.runActivity(coach.nextActivity());
     };
     sfx('levelup');
-    stopConfetti();
-    setTimeout(() => {
-      if (S.screen === 'reveal') stopConfetti = confetti($('#reveal-confetti'), { count: 110, from: 'top', duration: 3600, palette: ['#FFC23D', '#FFFFFF', '#20C07A', '#FF9A2E', '#9B82FF', '#7CC8FF'] });
-    }, 600);
     say(lv.n > 1 ? `You're starting at level ${lv.n}: ${lv.title}. I unlocked levels 1 to ${lv.n - 1} for you.` : `You're starting at level 1: ${lv.title}. Let's begin!`);
-  },
-  leave() {
-    stopConfetti();
   },
 });

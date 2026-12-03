@@ -1,10 +1,9 @@
 // "Get ready": before an exercise starts, show where the hands go. The keyboard lights up the
-// hand position with finger numbers, the first notes pulse, and Pip says where to start. The
+// hand position with finger numbers, the first notes pulse, and the coach says where to start. The
 // count-in begins when the student plays a first note (hands-free) or taps "I'm ready".
 import { $, S, app, audio, coach, say, stopVoice, sfx, getVoice } from './core.js';
 import { noteName } from '../music/theory.js';
 import { positionFingers } from '../music/generator.js';
-import { pip } from './brand.js';
 
 const FINGER = { 1: 'thumb', 2: 'pointer', 3: 'middle finger', 4: 'ring finger', 5: 'pinky' };
 const HAND = { R: 'right', L: 'left' };
@@ -128,9 +127,8 @@ export function enterPrep(piece, act, mode) {
   S.prep = { info, act, mode, t0: performance.now(), wrongAt: 0 };
   const card = $('#prep');
   card.innerHTML = `
-    <div class="prep-pip">${pip(info.anyKey != null ? 'conduct' : 'hello', 92)}</div>
     <div class="prep-body">
-      <div class="eyebrow">${act.keyFlow ? `Key lesson · step ${act.keyFlow.i + 1} of ${act.keyFlow.n} · ` : act.plan && act.lesson ? `Lesson ${act.lesson} of ${act.total} · ` : ''}Get ready</div>
+      <div class="eyebrow label">${act.keyFlow ? `Key lesson · step ${act.keyFlow.i + 1} of ${act.keyFlow.n} · ` : act.plan && act.lesson ? `Lesson ${act.lesson} of ${act.total} · ` : ''}Get ready</div>
       <div class="prep-title">${esc(info.title)}</div>
       <div class="prep-text" id="prep-text">${esc(info.text)}</div>
       ${lessonTip(act)}
@@ -210,7 +208,7 @@ async function startFromPrep(why) {
   S.prep = null;
   leaveUI();
   if (why === 'note') app.flash && app.flash('Great, here we go!', 'info', 1400);
-  // Stop Pip and wait until speech has really finished (iOS can stall audio if the count-in
+  // Stop the voice and wait until speech has really finished (iOS can stall audio if the count-in
   // starts while speech is still winding down), then make sure the audio clock runs and the mic
   // delivers before counting in: never count in on a frozen clock.
   const v = getVoice();
@@ -234,7 +232,7 @@ async function startFromPrep(why) {
   if (r && r.ok === false && !S.listenSkipped && app.listenLost) app.listenLost({ ...(audio.health || {}), ...r });
 }
 
-// Pip's tip for a lesson step: what this step is for, and a reminder of the level's idea.
+// The coach's tip for a lesson step: what this step is for, and a reminder of the level's idea.
 function lessonTip(act) {
   if (!act || !(act.plan || act.keyFlow) || (!act.coachLine && !act.tip)) return '';
   return `<div class="prep-tip"><b>${esc(act.coachLine || '')}</b> ${esc(act.tip || '')}</div>`;

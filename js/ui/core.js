@@ -42,7 +42,7 @@ export const S = {
 // Functions that modules provide to each other (avoids circular imports).
 export const app = {};
 
-// ---- static decoration: icons in icon buttons and Pip in every [data-pip] slot ------------
+// ---- static decoration: icons in icon buttons -----------------------------------------------
 const ICONS = [
   ['.icon-btn[data-go="home"]', 'back', 22],
   ['#btn-exit', 'close', 22],
@@ -50,7 +50,7 @@ const ICONS = [
   ['#sheet-close', 'close', 20],
   ['#btn-tempo-down', 'minus', 18],
   ['#btn-tempo-up', 'plus', 18],
-  ['.flame-ic', 'flame', 30],
+  ['.flame-ic', 'flame', 22],
   ['.mic-ic', 'mic', 16],
   ['.search-ic', 'search', 20],
   ['.up-ic', 'upload', 22],
@@ -69,8 +69,8 @@ export function decorate(root = document) {
 decorate();
 
 // ---- motion helpers -----------------------------------------------------------------------
-// The motion language (docs/brand/playful/spec.md §5): entrances ease out, pops spring, exits
-// ease in and are faster than entrances. Only transform and opacity move, so everything runs
+// The motion language: entrances ease out, exits ease in and are faster than entrances; motion
+// shows what changed (a ruler fills, ticks rise, the playhead reads ahead), never decoration. Only transform and opacity move, so everything runs
 // on the compositor. With prefers-reduced-motion, movement becomes a short fade.
 export const MOTION = { press: 90, fast: 160, base: 240, slow: 420 };
 export const EASE = { out: 'cubic-bezier(.22,1,.36,1)', in: 'cubic-bezier(.55,0,1,.45)', spring: 'cubic-bezier(.34,1.56,.64,1)' };
@@ -277,7 +277,7 @@ export function voiceAvailable() {
   return !!(voice && voice.supported);
 }
 
-// Pip's beak moves while the voice speaks (CSS: body.pip-talking).
+// While the voice speaks, the coach line shows a small accent level meter (CSS .speaking).
 function setTalking(on) {
   document.body.classList.toggle('pip-talking', !!on);
   for (const b of $$('.bubble.speaking')) if (!on) b.classList.remove('speaking');
@@ -291,7 +291,7 @@ function visibleBubble() {
   return scr ? scr.querySelector('[data-coach]') : null;
 }
 
-// Show a coach line in Pip's bubble (without speaking it).
+// Show a coach line (without speaking it).
 export function showLine(text, { pop = true } = {}) {
   const b = visibleBubble();
   if (!b || !text) return;
@@ -303,7 +303,7 @@ export function showLine(text, { pop = true } = {}) {
   }
 }
 
-// Speak a line (never while the student is being graded) and mirror it in Pip's bubble.
+// Speak a line (never while the student is being graded) and mirror it in the coach line.
 // Resolves when done.
 export async function say(text, opts = {}) {
   if (!text) return;
