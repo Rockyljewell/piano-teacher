@@ -72,7 +72,17 @@ export class Stage {
     this.ctx = canvas.getContext('2d');
     this.piece = null;
     this.layout = null;
-    this.opts = { showStaff: true, showFalling: true, showNames: false, showFingers: true, showHints: true, noteColors: false, preview: false };
+    this.opts = { showStaff: true, showFalling: true, showNames: false, showFingers: true, showHints: true, noteColors: false, preview: false, minKeyW: 0 };
+    // A phone keyboard: white keys never narrower than opts.minKeyW. When the range doesn't fit,
+    // the keyboard shows a window of it (viewN white keys from white index viewStart) that glides
+    // to follow the notes coming up; a minimap above the keys shows the whole range and can be
+    // tapped or dragged to move the window (that pauses the following for a few seconds).
+    this.windowed = false;
+    this.viewN = 0;
+    this.viewStart = 0;
+    this.viewTarget = 0;
+    this.manualUntil = 0;
+    this._viewT = 0;
     this.keyFlash = new Map(); // midi -> {t0, good}: a key played right holds its accent, then fades
     this.particles = [];
     this.chips = [];
@@ -442,11 +452,14 @@ export class Stage {
     this.piece = piece;
     this.range = range || (piece ? piece.range : [21, 108]);
     if (piece) this._prepareNotation();
+    this.manualUntil = 0;
+    this._viewFresh = true;
     this._computeLayout();
   }
 
   setRange(range) {
     this.range = range;
+    this._viewFresh = true;
     this._computeLayout();
   }
 
@@ -457,27 +470,41 @@ export class Stage {
       H = this.h;
     const piece = this.piece;
     const showStaff = this.opts.showStaff && piece;
-    const showFall = this.opts.showFalling;
     const pad = 0;
-    const stripH = this.opts.preview ? 10 : 44;
-    const kbH = Math.min(H * (this.opts.preview ? 0.36 : 0.25), Math.max(90, ((W - 2 * pad) / this._whiteCount()) * 5.2));
+    const short = H < 420; // a phone on its side: the keys get a bigger share of the height
+    const stripH = this.opts.preview ? 10 : short ? 32 : 44;
+    const whites = this._whiteCount();
+    const minW = this.opts.preview ? 0 : this.opts.minKeyW || 0;
+    this.windowed = minW > 0 && W / whites < minW;
+    this.viewN = this.windowed ? Math.max(7, Math.floor(W / minW)) : whites;
+    const keyW = (W - 2 * pad) / this.viewN;
+    const capF = this.opts.preview ? 0.36 : short ? 0.45 : minW > 0 ? 0.36 : 0.25;
+    const kbH = Math.min(H * capF, Math.max(90, keyW * 5.2));
+    const miniH = this.windowed ? 30 : 0; // (tall enough to drag with a finger)
+    const low = kbH + miniH; // keyboard plus its minimap
+    // A falling-notes lane too short to read (a phone on its side) is dropped: the keys need the room.
+    let showFall = this.opts.showFalling && !this.opts.preview;
+    if (showFall && piece && this.opts.showStaff && H - low - stripH - H * (piece.staves.length === 2 ? 0.4 : 0.3) < 70) showFall = false;
+    this.fallOn = showFall;
     let staffH = 0;
     if (showStaff) {
       const two = piece.staves.length === 2;
-      staffH = showFall ? H * (two ? 0.4 : 0.3) : H - kbH - stripH - 8;
-      if (!two && piece.staves[0] === 'rhythm') staffH = showFall ? H * 0.22 : H - kbH - stripH - 8;
+      staffH = showFall ? H * (two ? 0.4 : 0.3) : H - low - stripH - 8;
+      if (!two && piece.staves[0] === 'rhythm') staffH = showFall ? H * 0.22 : H - low - stripH - 8;
     }
-    // Staff on top, the status strip, falling notes, then the keyboard.
+    // Staff on top, the status strip, falling notes, then the keyboard (with its minimap).
     const cardH = Math.max(0, staffH - 6);
     const stripY = showStaff ? staffH + 2 : 0;
     const fallY = stripY + stripH;
-    const fallH = H - kbH - fallY;
+    const fallH = H - low - fallY;
     this.L = {
       staff: { x: pad, y: 0, w: W - 2 * pad, h: cardH },
       strip: { y: stripY, h: stripH },
       fall: { x: pad, y: fallY, w: W - 2 * pad, h: Math.max(0, fallH) },
+      mini: { x: pad, y: H - low, w: W - 2 * pad, h: miniH },
       kb: { x: pad, y: H - kbH, w: W - 2 * pad, h: kbH },
     };
+    this._clampView();
     if (!showFall) {
       this.L.fall.h = 0;
       this.L.strip.y = showStaff ? staffH + 2 : 0;
@@ -517,15 +544,17 @@ export class Stage {
   _layoutKeys() {
     const [lo, hi] = this.range || [21, 108];
     const { x, w } = this.L.kb;
-    const whites = this._whiteCount();
-    const ww = w / whites;
+    const ww = w / this.viewN;
+    const x0 = x - (this.windowed ? this.viewStart : 0) * ww;
     this.keys = new Map();
+    this.whiteIdx = new Map(); // midi -> white key index in the range (a black key: between two)
     let wi = 0;
     for (let m = lo; m <= hi; m++) {
       if (!isBlack(m)) {
-        this.keys.set(m, { x: x + wi * ww, w: ww, black: false });
+        this.keys.set(m, { x: x0 + wi * ww, w: ww, black: false });
+        this.whiteIdx.set(m, wi);
         wi++;
-      }
+      } else this.whiteIdx.set(m, wi - 0.5);
     }
     const bw = ww * 0.58;
     const off = { 1: -0.1, 3: 0.1, 6: -0.12, 8: 0, 10: 0.12 };
@@ -538,6 +567,174 @@ export class Stage {
       }
     }
     this.whiteW = ww;
+  }
+
+  // ---- the keyboard window (phones) -------------------------------------------------------
+  _clampView() {
+    const max = Math.max(0, this._whiteCount() - this.viewN);
+    if (!this.windowed) {
+      this.viewStart = this.viewTarget = 0;
+      return;
+    }
+    if (this._viewFresh) {
+      // start where the piece starts (its first notes), or around middle C
+      this._viewFresh = false;
+      const first = this.piece && this.piece.notes.length ? this.piece.notes.filter((n) => n.beat === Math.min(...this.piece.notes.map((x) => x.beat))).map((n) => n.midi) : [60];
+      this._layoutKeys();
+      const idx = first.map((m) => this.whiteIdx.get(m)).filter((v) => v != null);
+      const mid = idx.length ? (Math.min(...idx) + Math.max(...idx)) / 2 : max / 2;
+      this.viewStart = this.viewTarget = mid - this.viewN / 2 + 0.5;
+    }
+    this.viewStart = Math.max(0, Math.min(max, this.viewStart));
+    this.viewTarget = Math.max(0, Math.min(max, this.viewTarget));
+  }
+
+  // Keep the notes due next in view: the soonest first, as many as fit, moving as little as possible.
+  _follow(state) {
+    if (!this.windowed || !this.whiteIdx) return;
+    const now = performance.now();
+    // Never slide the keys out from under a finger: while keys are down (and just after), the
+    // window moves only if a note due now is out of sight.
+    if (state.heard && state.heard.size) this._busyUntil = now + 500;
+    const busy = now < (this._busyUntil || 0);
+    if (now >= this.manualUntil) {
+      const want = [];
+      if (state.prep) {
+        const firsts = [...state.prep.keys].filter(([, pk]) => pk.first).map(([m]) => m);
+        want.push(...(firsts.length ? firsts : [...state.prep.keys.keys()]));
+      } else {
+        if (state.hints) want.push(...state.hints.keys());
+        // looking ahead (the notes of the next two beats) only when nothing is due and no key is down
+        if (!want.length && !busy && this.piece && state.nowBeat != null) {
+          const soon = this.piece.notes
+            .filter((n) => n.beat >= state.nowBeat - 0.05 && n.beat < state.nowBeat + 2 && !(state.status && state.status.get(n.id)))
+            .sort((a, b) => a.beat - b.beat);
+          want.push(...soon.map((n) => n.midi));
+        }
+      }
+      let lo = Infinity,
+        hi = -Infinity;
+      for (const m of want) {
+        const i = this.whiteIdx.get(m);
+        if (i == null) continue;
+        const nlo = Math.min(lo, Math.floor(i)),
+          nhi = Math.max(hi, Math.ceil(i));
+        if (nhi - nlo + 1 > this.viewN - 1 && lo !== Infinity) break; // the rest won't fit
+        lo = nlo;
+        hi = nhi;
+      }
+      if (lo !== Infinity) {
+        let t = this.viewTarget;
+        if (lo < t + 0.5) t = lo - 0.5;
+        if (hi > t + this.viewN - 1.5) t = hi - this.viewN + 1.5;
+        this.viewTarget = Math.max(0, Math.min(this._whiteCount() - this.viewN, t));
+      }
+    }
+    const dt = Math.min(0.1, (now - (this._viewT || now)) / 1000);
+    this._viewT = now;
+    const d = this.viewTarget - this.viewStart;
+    if (Math.abs(d) > 0.002) {
+      this.viewStart = this.reduced ? this.viewTarget : this.viewStart + d * Math.min(1, dt * 9);
+      this._layoutKeys();
+    }
+  }
+
+  /** Is (px, py) on the minimap? */
+  inMinimap(px, py) {
+    const m = this.L && this.L.mini;
+    return !!(this.windowed && m && m.h && py >= m.y - 6 && py <= m.y + m.h && px >= m.x && px <= m.x + m.w);
+  }
+
+  /** Centre the keyboard window on minimap x (a tap or a drag); following pauses for a moment. */
+  panTo(px) {
+    if (!this.windowed) return;
+    const m = this.L.mini;
+    const at = ((px - m.x) / m.w) * this._whiteCount();
+    this.viewTarget = this.viewStart = Math.max(0, Math.min(this._whiteCount() - this.viewN, at - this.viewN / 2));
+    this.manualUntil = performance.now() + 5000;
+    this._layoutKeys();
+  }
+
+  // The whole range in miniature over the keys: the window as an ink bracket, the rest dimmed;
+  // notes due now in accent (so a note off to one side can still be found).
+  _drawMinimap(state) {
+    const ctx = this.ctx;
+    const m = this.L.mini;
+    if (!this.windowed || !m.h) return;
+    const whites = this._whiteCount();
+    const mw = m.w / whites;
+    const y = m.y + 5,
+      h = m.h - 9;
+    ctx.fillStyle = COLORS.key;
+    ctx.fillRect(m.x, y, m.w, h);
+    for (const [midi, i] of this.whiteIdx) {
+      if (isBlack(midi)) {
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillRect(m.x + (i + 0.5) * mw - mw * 0.3, y, mw * 0.6, h * 0.58);
+      } else if (i > 0) {
+        ctx.fillStyle = midi % 12 === 0 ? COLORS.ink3 : COLORS.rule;
+        ctx.fillRect(Math.round(m.x + i * mw), y, 1, h);
+      }
+    }
+    // outside the window: dimmed
+    const a = m.x + this.viewStart * mw,
+      b = m.x + (this.viewStart + this.viewN) * mw;
+    ctx.fillStyle = 'rgba(246,245,241,0.62)';
+    ctx.fillRect(m.x, y, a - m.x, h);
+    ctx.fillRect(b, y, m.x + m.w - b, h);
+    // notes sounding now (free play: whatever you play, even off to one side) and notes due
+    if (state.heard)
+      for (const [midi] of state.heard) {
+        const i = this.whiteIdx.get(midi);
+        if (i == null) continue;
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(m.x + (i + 0.5) * mw - 2.5, y + 1, 5, 4);
+      }
+    if (state.hints)
+      for (const [midi] of state.hints) {
+        const i = this.whiteIdx.get(midi);
+        if (i == null) continue;
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(m.x + (i + 0.5) * mw - 2.5, y + h - 5, 5, 4);
+      }
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(a + 0.75, y - 2.25, b - a - 1.5, h + 4.5);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(m.x + 0.5, y + 0.5, m.w - 1, h - 1);
+  }
+
+  // Notes due now that are outside the window: an accent tab at that edge of the keyboard,
+  // with the note's name and an arrow pointing to it.
+  _drawEdgeHints(state) {
+    if (!this.windowed || !state.hints || !state.hints.size) return;
+    const ctx = this.ctx;
+    const { x, y, w } = this.L.kb;
+    const key = this.piece && this.piece.key;
+    const left = [],
+      right = [];
+    for (const [midi] of state.hints) {
+      const k = this.keys.get(midi);
+      if (!k) continue;
+      if (k.x + k.w * 0.5 < x) left.push(midi);
+      else if (k.x + k.w * 0.5 > x + w) right.push(midi);
+    }
+    ctx.font = mono(12, 500);
+    ctx.textBaseline = 'middle';
+    const tab = (list, side) => {
+      if (!list.length) return;
+      const m = side < 0 ? Math.max(...list) : Math.min(...list);
+      const label = side < 0 ? `‹ ${key ? noteName(m, key) : m}` : `${key ? noteName(m, key) : m} ›`;
+      const tw = ctx.measureText(label).width + 14;
+      const tx = side < 0 ? x : x + w - tw;
+      ctx.fillStyle = COLORS.accent;
+      ctx.fillRect(tx, y + 4, tw, 22);
+      ctx.fillStyle = COLORS.paper;
+      ctx.textAlign = 'left';
+      ctx.fillText(label, tx + 7, y + 15.5);
+    };
+    tab(left, -1);
+    tab(right, 1);
   }
 
   keyCenter(midi) {
@@ -637,6 +834,7 @@ export class Stage {
     ctx.fillRect(0, 0, this.w, this.h);
     this._now = state.nowBeat;
     this._state = state;
+    this._follow(state);
     // Beat pulse (1 on each beat, decaying) for the playhead and the hit line; stronger on beat 1.
     const p = this.piece;
     if (p && state.nowBeat != null && !state.prep) {
@@ -667,8 +865,10 @@ export class Stage {
         ctx.fillRect(c.x, c.y + c.h + 3, c.w, 1);
       }
     }
-    if (this.opts.showFalling && this.L.fall.h > 0) this._drawFalling(state);
+    if (this.fallOn && this.L.fall.h > 0) this._drawFalling(state);
     this._drawKeyboard(state);
+    this._drawMinimap(state);
+    this._drawEdgeHints(state);
     if (state.timingMeter) this._drawTimingMeter(state.timingMeter);
     this._drawFx();
   }
@@ -1388,9 +1588,15 @@ export class Stage {
       }
       return 1 - k;
     };
-    // key bed
+    // key bed (keys outside a phone's keyboard window are clipped away)
+    ctx.save();
+    ctx.beginPath();
+    const above = (this.L.mini.h || 0) + 40; // (room for the get-ready brackets over the keys)
+    ctx.rect(kx, y - above, w, h + above);
+    ctx.clip();
     ctx.fillStyle = COLORS.key;
     ctx.fillRect(kx, y, w, h);
+    const inView = (k) => k.x + k.w >= kx - 1 && k.x <= kx + w + 1;
     const drawWhite = (m, k) => {
       const info = heard.get(m);
       const hint = this.opts.showHints ? hints.get(m) : null;
@@ -1491,18 +1697,19 @@ export class Stage {
         }
       }
     };
-    for (const [m, k] of this.keys) if (!k.black) drawWhite(m, k);
+    for (const [m, k] of this.keys) if (!k.black && inView(k)) drawWhite(m, k);
     // frame: the fallboard line on top and the key bed's edge at the bottom
     ctx.fillStyle = COLORS.ink;
     ctx.fillRect(kx, y, w, 2);
     ctx.fillRect(kx, y + h - 1, w, 1);
     ctx.fillRect(kx + w - 1, y, 1, h);
     if (prep) this._prepGlow(prep, false);
-    for (const [m, k] of this.keys) if (k.black) drawBlack(m, k);
+    for (const [m, k] of this.keys) if (k.black && inView(k)) drawBlack(m, k);
     if (prep) {
       this._prepGlow(prep, true);
       if (!prep.guide) this._drawPrep(prep);
     }
+    ctx.restore();
   }
 
   // A pulsing accent outline on the first keys to play (white keys under the black ones).
@@ -1572,7 +1779,7 @@ export class Stage {
       b.x1 = Math.max(b.x1, k.x + k.w);
       byHand.set(pk.hand, b);
     }
-    const by = y - 30;
+    const by = (this.L.mini.h ? this.L.mini.y : y) - 30;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const [hand, b] of byHand) {

@@ -974,10 +974,13 @@ svg.kb { display: block; width: 100%; height: auto; max-height: 230px; overflow:
   .screen.play { padding-left: calc(10px + var(--safe-l)); padding-right: calc(10px + var(--safe-r)); }
   .hud { gap: 6px; padding-bottom: 8px; }
   .hud .icon-btn { width: 48px; height: 48px; }
-  .hud-title { flex: 1 1 calc(100% - 120px); order: 0; }
-  #btn-pause { order: 1; }
-  .stat, .stepper, .seg-mode, .hud-btn { order: 2; min-height: 48px; height: 48px; }
+  .hud-title { flex: 1 1 calc(100% - 176px); order: 0; }
+  #btn-listen, #btn-pause { order: 1; }
+  #btn-listen { min-height: 48px; height: 48px; width: 48px; padding: 0; }
+  .stat, .stepper, .seg-mode { order: 2; min-height: 48px; height: 48px; }
   .stat { padding: 0 10px 0 0; border-left: 0; }
+  .stat.combo small { display: none; }
+  #btn-listen span { display: none; }
   .stat b { font-size: 26px; }
   .stepper button { width: 38px; }
   .seg-mode span { padding: 0 10px; font-size: 14px; }
@@ -1000,6 +1003,37 @@ svg.kb { display: block; width: 100%; height: auto; max-height: 230px; overflow:
   .diag-title h2 { font-size: 34px; }
   .sheet-head { flex-direction: column; align-items: flex-start; }
 }
+/* A phone on its side: one compact row of controls, so the keyboard gets the height. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .screen.play { padding: calc(6px + var(--safe-t)) calc(10px + var(--safe-r)) calc(4px + var(--safe-b)) calc(10px + var(--safe-l)); }
+  .hud { flex-wrap: nowrap; gap: 6px; min-height: 44px; padding-bottom: 6px; }
+  .hud .icon-btn, .hud-btn, .stepper, .seg-mode { min-height: 44px; height: 44px; }
+  .hud .icon-btn { width: 44px; }
+  .hud-title { flex: 1 1 auto; }
+  .hud-title b { font-size: 20px; }
+  .hud-title small { font-size: 10px; margin-top: 3px; }
+  .stat { min-height: 44px; padding: 0 10px; }
+  .stat b { font-size: 24px; }
+  .stat.score, .stat.combo small, .beat-dots { display: none; }
+  .stepper button { width: 36px; }
+  .stepper .bpm { min-width: 48px; }
+  .stepper .bpm b { font-size: 20px; }
+  .seg-mode span { padding: 0 10px; font-size: 14px; }
+  #btn-listen { padding: 0 12px; }
+  #btn-listen span { display: none; }
+  .hud .grow { display: block; }
+  .hud-progress { min-width: 140px; gap: 4px; }
+  .hud-progress b { font-size: 16px; }
+  .stage-wrap { margin-top: 6px; }
+  .status-strip { height: 28px; }
+  .status-strip .mic-label { display: none; }
+  .countdown { transform: scale(.6); }
+  .prep { padding: 10px 14px; gap: 14px; }
+  .prep-title { font-size: 22px; margin: 2px 0 4px; }
+  .prep-text { font-size: 15px; }
+  .prep-tip, .prep-keep, .prep-or { display: none; }
+}
+.bar-prog b { white-space: nowrap; }
 @media (max-height: 760px) and (min-width: 1001px) {
   .hero .display { font-size: clamp(48px, 6vw, 80px); }
   .big-score { font-size: 150px; }
