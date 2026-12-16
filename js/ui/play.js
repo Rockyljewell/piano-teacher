@@ -7,13 +7,12 @@ import { generate, generateRhythm } from '../music/generator.js';
 import { songPiece } from '../music/songs.js';
 import { levelInfo } from '../music/curriculum.js';
 import { noteName, chordName, Key } from '../music/theory.js';
-import { icon } from './brand.js';
+import { icon, pip } from './brand.js';
 import { wantsPrep, enterPrep, cancelPrep, prepNote, prepDrawState, placePrep, guideDrawState } from './prep.js';
 import { ViewGlide } from './glide.js';
 
-// Grades are drawn on the notation in ink and one accent (js/render/stage.js): a note on time is
-// accent, an early or late one is accent with a hairline to where it was played, a wrong one ink.
-export const GRADE_COLORS = { perfect: '#147A45', great: '#147A45', early: '#101110', late: '#101110', wrong: '#101110' };
+// Grade colours (docs/brand/playful/spec.md): Perfect = sun, Great = mint, early = blue, late = orange.
+export const GRADE_COLORS = { perfect: '#FFC23D', great: '#20C07A', early: '#2F9BFF', late: '#FF9A2E', wrong: '#FF5A6A' };
 export function gradeColor(grade, errMs = 0) {
   if (grade === 'perfect') return GRADE_COLORS.perfect;
   if (grade === 'great') return GRADE_COLORS.great;
@@ -54,31 +53,12 @@ export function stageOptions(level) {
   const st = coach.settings;
   return {
     showStaff: st.showStaff,
-    showFalling: fallingFor(st.showFalling, level),
+    showFalling: st.showFalling,
     showNames: coach.showNames(level),
     showFingers: st.showFingers,
     showHints: st.showHints,
-    noteColors: false, // (pitch is never shown by colour: staff position and note names do that)
-    minKeyW: touchKeyW(),
+    noteColors: st.noteColors === 'auto' ? level <= 16 : !!st.noteColors,
   };
-}
-
-// On a phone the on-screen keys are for playing: white keys at least this wide (the keyboard
-// then shows a window of the range that follows the music; see Stage). 0 = fit the whole range.
-export function touchKeyW() {
-  const w = window.innerWidth,
-    h = window.innerHeight;
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  return w < 700 || (coarse && Math.min(w, h) < 600) ? 38 : 0;
-}
-
-// Falling notes: on for the beginner stage (levels 1-8, while reading is new), off from level 9.
-// 'auto' is the default; the old default (true) counts as auto, an explicit "off" stays off.
-export const FALLING_UNTIL = 8;
-export function fallingFor(v, level) {
-  if (v === 'auto' || v === true || v == null) return level <= FALLING_UNTIL;
-  if (v === 'always') return true;
-  return false;
 }
 
 function modeLabel(act) {
@@ -148,7 +128,7 @@ export function play(piece, act) {
     loop();
   } else {
     startSession(mode);
-    // No "get ready" step: the lesson tip shows during the count-in instead.
+    // No "get ready" step: Pip's lesson tip shows during the count-in instead.
     if ((act.plan || act.keyFlow) && !act.demoFirst && (act.coachLine || act.tip)) {
       showCoachCard({ eyebrow: modeLabel(act), title: act.label || '', text: [act.coachLine, act.tip].filter(Boolean).join(' '), pose: 'hello', until: 'go' });
     }
@@ -163,7 +143,6 @@ export function play(piece, act) {
 app.play = play;
 
 function resizeStage() {
-  stage.opts.minKeyW = touchKeyW(); // (a phone turned on its side fits more keys)
   stage.resize();
   placeStrip();
   placePrep();
@@ -175,13 +154,10 @@ function placeStrip() {
   const L = stage.L;
   const strip = $('#status-strip');
   if (!L || !L.strip) return;
-  strip.style.top = `${Math.round(L.strip.y + (L.strip.h - (strip.offsetHeight || 36)) / 2)}px`;
-  // the count-in sits in the middle of the falling-notes lane, or else over the staff: never on
-  // the keys (on a phone they are what you play)
-  const cd = $('#countdown');
-  if (L.fall && L.fall.h > 200) cd.style.top = `${Math.round(L.fall.y + L.fall.h * 0.46)}px`;
-  else if (L.staff && L.staff.h > 120) cd.style.top = `${Math.round(L.staff.y + L.staff.h / 2)}px`;
-  else cd.style.top = `${Math.round((L.mini && L.mini.h ? L.mini.y : L.kb.y) / 2)}px`;
+  strip.style.top = `${Math.round(L.strip.y + (L.strip.h - 36) / 2)}px`;
+  // the count-in sits in the middle of the falling-notes lane
+  if (L.fall && L.fall.h > 200) $('#countdown').style.top = `${Math.round(L.fall.y + L.fall.h * 0.46)}px`;
+  else $('#countdown').style.top = '';
 }
 
 // Play the piece again from the top: Restart in the pause menu and "Try again" on the results.
@@ -401,7 +377,7 @@ $('#feedback-pop').addEventListener('animationend', (e) => {
 
 app.flash = flash;
 
-// ---- The coach card over the falling notes: lesson tips, "let's try bar 3 again", the offer -------
+// ---- Pip's card over the falling notes: lesson tips, "let's try bar 3 again", the offer -------
 const LOOP_TIPS = [
   'Read the bar during the count-in, before you play.',
   'Slow and steady: every note, right on the beat.',
@@ -411,7 +387,7 @@ const LOOP_TIPS = [
 export function showCoachCard({ eyebrow = '', title = '', text = '', pose = 'hello', actions = '', until = null, ms = 0 } = {}) {
   const el = $('#coach-card');
   clearTimeout(S.coachTimer);
-  el.innerHTML = `<div class="cc-body">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ''}<div class="cc-title">${esc(title)}</div>${text ? `<div class="cc-text">${esc(text)}</div>` : ''}</div>${actions ? `<div class="cc-actions">${actions}</div>` : ''}`;
+  el.innerHTML = `<div class="cc-pip">${pip(pose, 70)}</div><div class="cc-body">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ''}<div class="cc-title">${esc(title)}</div>${text ? `<div class="cc-text">${esc(text)}</div>` : ''}</div>${actions ? `<div class="cc-actions">${actions}</div>` : ''}`;
   el.classList.toggle('offer', !!actions);
   el.classList.remove('hidden', 'leave');
   void el.offsetWidth;
@@ -448,7 +424,7 @@ function esc(t) {
   return String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
 
-// A bar played again: say so kindly, with a short tip (the level's tips and a few general ones).
+// A bar played again: say so kindly, with a short tip (Pip's level tips and a few general ones).
 function onLoop(ev) {
   const act = S.activity || {};
   const n = ev.attempt || 2;
@@ -808,8 +784,6 @@ export function loop() {
       wrongMarks,
       loopBar: bandState(s, li, wall),
       lookaheadSec: coach.settings.lookaheadSec,
-      spb: s.spb,
-      profile: s.profile,
       timingMeter: !waiting && !S.piece.waitOnly && !S.demo ? { profile: s.profile, recent: S.timingRecent, last: S.timingLast } : null,
       streak: S.demo ? 0 : S.combo,
       guide: S.demo ? null : guideDrawState(S.piece, S.activity || {}, s.beat, hints),
@@ -971,8 +945,7 @@ function fillViewMenu() {
 $('#view-menu').addEventListener('change', (e) => {
   const k = e.target.dataset.opt;
   if (!k) return;
-  let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-  if (k === 'showFalling') v = v ? 'always' : false; // (a choice made here holds at every level)
+  const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   coach.setSetting(k, v);
   if (k === 'repeatBars' && S.session && !S.demo) {
     const s = S.session;
@@ -986,27 +959,15 @@ $('#view-menu').addEventListener('change', (e) => {
 
 // ---- input: on-screen keys and computer keyboard --------------------------------------------
 const touches = new Map();
-const panning = new Set(); // pointers dragging the keyboard window (phones: the minimap over the keys)
 $('#stage').addEventListener('pointerdown', (e) => {
   const r = e.currentTarget.getBoundingClientRect();
-  if (stage.inMinimap(e.clientX - r.left, e.clientY - r.top)) {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    panning.add(e.pointerId);
-    stage.panTo(e.clientX - r.left);
-    return;
-  }
   const m = stage.keyAt(e.clientX - r.left, e.clientY - r.top);
   if (m == null) return;
   e.currentTarget.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, m);
   audio.ensureContext().then(() => audio.noteOn(m, audio.now(), 0.7, 'touch'));
 });
-$('#stage').addEventListener('pointermove', (e) => {
-  if (!panning.has(e.pointerId)) return;
-  stage.panTo(e.clientX - e.currentTarget.getBoundingClientRect().left);
-});
 const endTouch = (e) => {
-  panning.delete(e.pointerId);
   const m = touches.get(e.pointerId);
   if (m == null) return;
   touches.delete(e.pointerId);
@@ -1055,7 +1016,7 @@ export function startFreePlay() {
     S.activity = null;
     S.history = [];
     show('play');
-    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: false, minKeyW: touchKeyW() });
+    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: true });
     stage.setPiece(null, [21, 108]);
     requestAnimationFrame(() => resizeStage());
     $('#hud-title').textContent = 'Free play';
@@ -1073,7 +1034,7 @@ export function startFreePlay() {
 }
 app.startFreePlay = startFreePlay;
 
-const IDLE = `<div class="fd-idle"><span class="fd-live" aria-hidden="true"><i></i><i></i><i></i></span><p class="bubble">I'm listening. Play anything.</p></div>`;
+const IDLE = `<div class="fd-idle">${pip('listen', 110)}<div class="bubble tail-left">I'm listening… play anything!</div></div>`;
 function drawFree() {
   const heard = new Map();
   for (const [m] of audio.heard) heard.set(m, { kind: 'neutral' });
