@@ -1,7 +1,7 @@
 // Getting the microphone ready: permission, a room-noise check and a "play middle C" test.
 // If the microphone delivers nothing (a dead track, an iOS interruption) the setup screen says
 // so and offers "Restart microphone"; the Listening check (diagnostics.js) is one tap away.
-import { $, $$, S, app, audio, coach, show, screen, toast, say, showLine, sfx, unlockVoice, rise } from './core.js';
+import { $, $$, S, app, audio, coach, show, screen, toast, say, showLine, sfx, unlockVoice, stopVoice, rise } from './core.js';
 import { noteName } from '../music/theory.js';
 import { openDiagnostics } from './diagnostics.js';
 
@@ -31,7 +31,7 @@ export async function withListening(then) {
   }
   if (coach.s.micChecked) {
     try {
-      await audio.startMic();
+      if (!(await audio.startMic())) return;
       if (S.visit !== visit) return;
       applyListeningSettings();
       toast('Listening to the room… stay quiet a moment', 1600);
@@ -45,7 +45,7 @@ export async function withListening(then) {
   }
   if (S.visit !== visit) return;
   S.pendingAfterSetup = then;
-  openSetup();
+  openSetup({ keepMicOnBack: false });
 }
 app.withListening = withListening;
 
@@ -62,7 +62,8 @@ function setStep(id, cls) {
 
 app.openSetup = () => openSetup();
 
-export function openSetup() {
+export function openSetup({ keepMicOnBack = audio.micWanted } = {}) {
+  const skippedBefore = S.listenSkipped;
   show('setup');
   ensureExtras();
   stopWatch();
@@ -78,6 +79,13 @@ export function openSetup() {
   go.disabled = false;
   go.classList.remove('hidden');
   go.onclick = runSetup;
+  // Back cancels this setup. A mic already used by a lesson stays on, and a
+  // successful setup can hand its stream directly to the next activity.
+  $('#screen-setup [data-go="home"]').onclick = () => {
+    stopVoice();
+    S.listenSkipped = skippedBefore;
+    if (!keepMicOnBack) audio.stopMic();
+  };
   $('#btn-setup-skip').onclick = () => {
     S.listenSkipped = true; // on-screen keys / MIDI only for this session
     audio.stopMic();
@@ -138,7 +146,7 @@ async function setupSteps(visit) {
   try {
     await audio.ensureContext();
     if (S.visit !== visit) return;
-    await audio.startMic();
+    if (!(await audio.startMic())) return;
     if (S.visit !== visit) return;
     S.listenSkipped = false;
     applyListeningSettings();
@@ -168,7 +176,7 @@ async function setupSteps(visit) {
   if (!calibrated) {
     // Nothing (or only digital silence) came from the microphone: don't claim a quiet room.
     setStep('#step-quiet', null);
-    showProblem(audio.health, true);
+    showProblem(audio.health, 'room');
     return;
   }
   const room = roomNoise();
@@ -178,9 +186,10 @@ async function setupSteps(visit) {
   msg.textContent = 'Now play middle C';
   go.textContent = 'Waiting for middle C…';
   say(room.level === 'noisy' ? 'Your room is a little noisy. I will listen extra carefully. Now play middle C.' : 'Great. Now play middle C.');
-  watchSignal();
+  watchSignal('middle-c');
   const off = audio.on('noteon', (ev) => {
     if (S.screen !== 'setup') return off();
+    if (ev.source !== 'mic') return;
     if (ev.midi === 60) {
       off();
       offNote = null;
@@ -203,32 +212,45 @@ async function setupSteps(visit) {
 // note of a chord where the iPad stands; if a note goes missing, says which one and what helps
 // (from how loud the piano is against the room). Never blocks: after three tries, carry on.
 const CHORD = [60, 64, 67];
+const CHORD_PROMPT = 'Now play C, E and G together';
 function chordStep() {
   const visit = S.visit;
   const msg = $('#setup-msg');
   const go = $('#btn-setup-go');
   setStep('#step-chord', 'doing');
-  msg.textContent = 'Now play C, E and G together';
+  msg.textContent = CHORD_PROMPT;
   go.textContent = 'Waiting for the chord…';
   say('Now play C, E and G together, like a chord.');
   audio.setExpected(CHORD);
   let tries = 0;
-  let got = null; // {first, notes:Set}
+  const heard = new Set();
   let timer = 0;
+  // Discard a partial chord interrupted by iOS. Its notes must not use up a
+  // try or combine with the first notes after the microphone returns.
+  const clearAttempt = () => {
+    clearTimeout(timer);
+    heard.clear();
+  };
+  const offHealth = audio.on('health', (h) => {
+    if (!h.ok || h.mic !== 'live') clearAttempt();
+  });
+  watchSignal('chord');
+  const complete = () => {
+    offNote();
+    offNote = null;
+    stopWatch();
+    hideProblem();
+    setStep('#step-chord', 'done');
+  };
   const judge = () => {
-    const heard = got ? got.notes : new Set();
-    got = null;
     const missing = CHORD.filter((m) => !heard.has(m));
-    if (!missing.length) return success();
+    const found = CHORD.filter((m) => heard.has(m));
+    clearAttempt();
     tries++;
     const names = (ms) => ms.map((m) => noteName(m).replace(/\d+$/, '')).join(' and ');
-    const found = CHORD.filter((m) => heard.has(m));
     const tip = placementTip();
     if (tries >= 3) {
-      off();
-      offNote = null;
-      audio.setExpected([]);
-      setStep('#step-chord', 'done');
+      complete();
       msg.textContent = `I hear most notes. ${tip}`;
       showLine(`Good enough to start! ${tip}`);
       go.textContent = 'Continue';
@@ -240,12 +262,7 @@ function chordStep() {
     sfx('tap');
   };
   const success = () => {
-    off();
-    offNote = null;
-    clearTimeout(timer);
-    audio.setExpected([]);
-    stopWatch();
-    setStep('#step-chord', 'done');
+    complete();
     msg.textContent = '✓ Perfect! I can hear every note.';
     sfx('success');
     coach.s.micChord = true;
@@ -254,21 +271,15 @@ function chordStep() {
   };
   const off = audio.on('noteon', (ev) => {
     if (S.screen !== 'setup') return off();
-    if (!got) {
-      got = { notes: new Set() };
-      clearTimeout(timer);
-      timer = setTimeout(judge, 450); // notes of one chord arrive within a few hundred ms
-    }
-    got.notes.add(ev.midi);
-    if (CHORD.every((m) => got.notes.has(m))) {
-      clearTimeout(timer);
-      got = null;
-      success();
-    }
+    if (ev.source !== 'mic') return;
+    if (!heard.size) timer = setTimeout(judge, 450); // allow the notes to arrive a little apart
+    heard.add(ev.midi);
+    if (CHORD.every((m) => heard.has(m))) success();
   });
   offNote = () => {
     off();
-    clearTimeout(timer);
+    offHealth();
+    clearAttempt();
     audio.setExpected([]);
   };
 }
@@ -282,9 +293,9 @@ function placementTip() {
   return 'Press all three keys at the same moment, a little firmly.';
 }
 
-// While waiting for middle C: notice when the microphone delivers nothing at all.
+// Monitor both playing steps. A restart in progress is not yet a live signal.
 let watchTimer = 0;
-function watchSignal() {
+function watchSignal(step) {
   stopWatch();
   const started = performance.now();
   let bad = 0;
@@ -292,14 +303,14 @@ function watchSignal() {
   watchTimer = setInterval(() => {
     if (S.screen !== 'setup') return stopWatch();
     const h = audio.health;
-    const dead = !h.ok && h.mic !== 'starting' && h.mic !== 'restarting';
-    if (dead) {
-      if (++bad === 3) showProblem(h, false); // ~1.5 s without a signal
+    if (!h.ok || h.mic !== 'live') {
+      if (++bad === 3) showProblem(h, step); // ~1.5 s without a signal
     } else {
       if (bad >= 3) {
         hideProblem();
-        $('#setup-msg').textContent = 'Now play middle C';
-        showLine("I can hear the microphone again. Play middle C!");
+        const prompt = step === 'chord' ? CHORD_PROMPT : 'Now play middle C';
+        $('#setup-msg').textContent = prompt;
+        showLine(`I can hear the microphone again. ${prompt}!`);
       }
       bad = 0;
     }
@@ -316,7 +327,7 @@ function stopWatch() {
   watchTimer = 0;
 }
 
-function showProblem(h, fromCalibration) {
+function showProblem(h, step) {
   const paused = h && h.context && h.context !== 'running' && h.context !== 'none';
   $('#setup-room').innerHTML = `<span class="room room-noisy">${paused ? 'The iPad paused Maestro’s sound.' : 'I can’t hear anything from the microphone.'}</span>`;
   $('#setup-msg').textContent = paused
@@ -326,18 +337,22 @@ function showProblem(h, fromCalibration) {
   $('#btn-setup-go').classList.add('hidden');
   $('#btn-setup-restart').classList.remove('hidden');
   $('#btn-setup-diag').classList.remove('hidden');
-  if (fromCalibration) sfx('error');
-  if (typeof audio.logEvent === 'function') audio.logEvent('setup-no-signal', { step: fromCalibration ? 'room' : 'middle-c', health: h });
+  if (step === 'room') sfx('error');
+  if (typeof audio.logEvent === 'function') audio.logEvent('setup-no-signal', { step, health: h });
 }
 
 function hideProblem() {
   const r = $('#btn-setup-restart');
+  if (r && !r.classList.contains('hidden')) $('#setup-room').textContent = '';
   if (r) r.classList.add('hidden');
+  $('#btn-setup-diag')?.classList.add('hidden');
   $('#btn-setup-go').classList.remove('hidden');
 }
 
 async function restartFromSetup() {
   const visit = S.visit;
+  clearSetup();
+  for (const step of ['#step-quiet', '#step-c', '#step-chord']) setStep(step, null);
   const b = $('#btn-setup-restart');
   b.disabled = true;
   b.textContent = 'Restarting…';

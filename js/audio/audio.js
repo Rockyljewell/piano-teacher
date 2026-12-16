@@ -222,6 +222,8 @@ export class AudioEngine {
     this.worker = null;
     this._local = null; // main-thread Listener (fallback)
     this._micWanted = false;
+    this._micGeneration = 0; // a stop invalidates pending prompts, even if we start again
+    this._calibration = null;
     this._micStarting = null;
     this._micDenied = false;
     this._micError = null;
@@ -286,6 +288,9 @@ export class AudioEngine {
       this.sfx = new Sfx(this.ctx, this.master, { synth: this.synth });
       this._log('context', { event: 'created', state: this.ctx.state, sampleRate: this.ctx.sampleRate });
       if (this.autoLoadPiano) this.loadPiano();
+    } else if (this.autoLoadPiano && this.synth?.failed && perfNow() >= this._pianoRetryAt && this._nav()?.onLine !== false) {
+      // A transient fetch/decode error need not produce an 'online' event.
+      this.loadPiano();
     }
     this._watch();
     // (resume() can stay pending on iOS outside a user gesture: never block the caller forever)
@@ -315,6 +320,7 @@ export class AudioEngine {
   // at least some samples decoded. Progress: audio.on('piano', ({loaded, total, ready}) => ...).
   loadPiano() {
     if (!this.synth) return Promise.resolve(false);
+    this._pianoRetryAt = perfNow() + 15000; // don't retry on every tap on a poor connection
     return this.synth.load({ onProgress: (p) => this._emit('piano', p) });
   }
 
@@ -633,12 +639,15 @@ export class AudioEngine {
   // Open the microphone and start listening (idempotent). A mic that was started before but has
   // died (ended / muted / silent) is re-acquired. Rejects if access is denied.
   async startMic() {
+    const generation = this._micGeneration;
     await this.ensureContext();
+    if (generation !== this._micGeneration) return false;
     this._micWanted = true;
     if (this._micStarting) return this._micStarting;
     if (this.tr && this.node && this.stream) {
       if (!this._micNeedsRestart()) return true;
       const ok = await this._reacquire('startMic', { force: true });
+      if (generation !== this._micGeneration) return false;
       if (!ok && this._micDenied) {
         this._micWanted = false;
         throw this._lastMicErr;
@@ -647,17 +656,24 @@ export class AudioEngine {
     }
     this._micStarting = (async () => {
       try {
-        if (!this.node || !this.tr) await this._buildPipeline();
-        await this._acquire('start');
+        if (!this.node || !this.tr) {
+          // A second attempt may arrive while the first is still loading the worklet.
+          this._buildingPipeline ??= this._buildPipeline().finally(() => { this._buildingPipeline = null; });
+          await this._buildingPipeline;
+        }
+        if (generation !== this._micGeneration || !(await this._acquire('start'))) return false;
         this._log('mic', { event: 'on', mode: this.mode });
         return true;
       } catch (e) {
+        if (generation !== this._micGeneration) return false;
         this._micFailed(e);
         this._micWanted = false;
         throw e;
       } finally {
-        this._micStarting = null;
-        this._check('startMic');
+        if (generation === this._micGeneration) {
+          this._micStarting = null;
+          this._check('startMic');
+        }
       }
     })();
     return this._micStarting;
@@ -665,11 +681,19 @@ export class AudioEngine {
 
   // Stop listening and release the microphone.
   stopMic() {
-    this._micWanted = false;
-    this.releaseMicNotes('mic-stopped');
-    this._stopTracks();
+    this._endListening();
     this._log('mic', { event: 'stopped' });
     this._check('stopMic');
+  }
+
+  _endListening() {
+    this._micGeneration++;
+    this._micWanted = false;
+    this._micStarting = null;
+    this._reacq = null;
+    this.releaseMicNotes('mic-stopped');
+    this._stopTracks();
+    this._restoreAudioSession();
   }
 
   // Capture node + listener. Preferred: AudioWorklet -> MessagePort -> listener Worker.
@@ -938,6 +962,7 @@ export class AudioEngine {
   // Open (or re-open) the microphone and connect it to the capture node. Everything up to the
   // getUserMedia() call is synchronous, so this works inside a tap handler (iOS user gesture).
   _acquire(why) {
+    const generation = this._micGeneration;
     this._setAudioSession();
     this._stopTracks();
     const gum = this._gum();
@@ -950,15 +975,15 @@ export class AudioEngine {
     }
     return (async () => {
       const stream = await p;
-      if (!this._micWanted) {
+      if (!this._micWanted || generation !== this._micGeneration) {
         for (const t of stream.getTracks()) t.stop();
         return false;
       }
+      this.stream = stream; // also release the tracks if attaching the source throws
       const tracks = stream.getAudioTracks ? stream.getAudioTracks() : stream.getTracks();
       const track = tracks[0] || null;
       const src = this.ctx.createMediaStreamSource(stream);
       src.connect(this.node);
-      this.stream = stream;
       this.track = track;
       this.src = src;
       this._micDenied = false;
@@ -982,8 +1007,8 @@ export class AudioEngine {
       }
       this._log('mic', { event: 'acquired', why, label: track ? track.label : null, muted: !!(track && track.muted), settings });
       // a fresh track can be muted / silent for a few hundred ms: wait for the first chunk
-      await this._waitFor(() => this._gotChunk, this.hc.firstChunkMs);
-      return true;
+      await this._waitFor(() => this._gotChunk || generation !== this._micGeneration, this.hc.firstChunkMs);
+      return generation === this._micGeneration;
     })();
   }
 
@@ -994,29 +1019,43 @@ export class AudioEngine {
     return md && md.getUserMedia ? (c) => md.getUserMedia(c) : null;
   }
 
-  // iOS 17+: say explicitly that we play and record, once, before the first getUserMedia (so
-  // WebKit does not flip the audio session category behind our back).
+  // iOS 17+: request duplex audio just while listening. Leaving it enabled after
+  // switching to keys can keep the piano on a recording route and volume.
   _setAudioSession() {
-    if (this._sessionSet) return;
-    this._sessionSet = true;
     const nav = this._nav();
     const as = nav && nav.audioSession;
     if (!as) return;
     try {
-      if (as.type !== 'play-and-record') as.type = 'play-and-record';
+      if (as.type !== 'play-and-record') {
+        this._previousSessionType = as.type || 'auto';
+        as.type = 'play-and-record';
+      }
       this._log('audio-session', { sessionType: as.type, state: as.state });
     } catch (e) {
       this._log('audio-session', { error: String((e && e.message) || e) });
     }
     try {
-      if (as.addEventListener)
-        as.addEventListener('statechange', () => {
+      if (as.addEventListener && !this._onSessionState) {
+        this._onSessionState = () => {
           this._log('audio-session', { state: as.state, sessionType: as.type });
           this._check('audio-session');
-        });
+        };
+        as.addEventListener('statechange', this._onSessionState);
+      }
     } catch {
       /* ignore */
     }
+  }
+
+  _restoreAudioSession() {
+    if (!this._previousSessionType) return;
+    const as = this._nav()?.audioSession;
+    try {
+      if (as?.type === 'play-and-record') as.type = this._previousSessionType;
+    } catch (e) {
+      this._log('audio-session', { error: String(e) });
+    }
+    this._previousSessionType = null;
   }
 
   _attachTrack(track) {
@@ -1036,6 +1075,10 @@ export class AudioEngine {
   }
 
   _stopTracks() {
+    // Stop measuring before another track starts. A transcriber reset alone
+    // keeps the noise measurement open, suppressing notes on the next track.
+    if (this._calibration?.measuring) this.tr.finishCalibration();
+    this._calibration = null;
     if (this.src) {
       try {
         this.src.disconnect();
@@ -1058,6 +1101,8 @@ export class AudioEngine {
   }
 
   _micFailed(e) {
+    this._stopTracks();
+    this._restoreAudioSession();
     const name = (e && e.name) || 'Error';
     this._micError = name;
     this._lastMicErr = e;
@@ -1070,6 +1115,7 @@ export class AudioEngine {
   _reacquire(reason, { force = false, rebuild = false } = {}) {
     if (this._reacq) return this._reacq;
     if (!this._micWanted || !this.tr || !this.node) return Promise.resolve(false);
+    const generation = this._micGeneration;
     const w = perfNow();
     if (!force && w < this._reacqNextAt) return Promise.resolve(false);
     this.restarts++;
@@ -1088,11 +1134,13 @@ export class AudioEngine {
         if (rebuild) await this._rebuildNode();
         return !!(await acq);
       } catch (e) {
-        this._micFailed(e);
+        if (generation === this._micGeneration) this._micFailed(e);
         return false;
       } finally {
-        this._reacq = null;
-        this._check('restarted');
+        if (generation === this._micGeneration) {
+          this._reacq = null;
+          this._check('restarted');
+        }
       }
     })();
     this._check('restarting');
@@ -1232,17 +1280,23 @@ export class AudioEngine {
 
   // Measure the room's noise floor. Resolves after `ms` to true, or false when nothing usable
   // arrived from the microphone (no chunks, or digital silence).
-  calibrate(ms = 1800) {
-    if (!this.tr) return Promise.resolve(false);
+  async calibrate(ms = 1800) {
+    if (!this.tr) return false;
+    const measurement = { epoch: this._epoch, measuring: true };
+    this._calibration = measurement;
+    const current = () => this._calibration === measurement && this._epoch === measurement.epoch;
     this.tr.startCalibration();
     this._log('calibrate', { ms });
-    return sleep(ms)
-      .then(() => this.tr.finishCalibration())
-      .then((ok) => {
-        const res = !!ok && this.noiseRms > 1e-6;
-        this._log('calibrated', { ok: res, noiseRms: this.noiseRms, noiseDb: this.noiseLevel });
-        return res;
-      });
+    await sleep(ms);
+    // An earlier setup screen must never finish a newer room measurement.
+    if (!current()) return false;
+    measurement.measuring = false;
+    const ok = await this.tr.finishCalibration();
+    if (!current()) return false;
+    this._calibration = null;
+    const res = !!ok && this.noiseRms > 1e-6;
+    this._log('calibrated', { ok: res, noiseRms: this.noiseRms, noiseDb: this.noiseLevel });
+    return res;
   }
 
   get tuningCents() {
@@ -1397,6 +1451,10 @@ export class AudioEngine {
     if (win && win.addEventListener) {
       win.addEventListener('pageshow', this._onVis);
       win.addEventListener('focus', this._onVis);
+      this._onOnline = () => {
+        if (this.autoLoadPiano && this.synth?.failed) this.loadPiano();
+      };
+      win.addEventListener('online', this._onOnline);
     }
   }
 
@@ -1473,10 +1531,6 @@ export class AudioEngine {
   _tryResume(kind, { force = false } = {}) {
     const ctx = this.ctx;
     if (!ctx || ctx.state === 'closed') return Promise.resolve(false);
-    if (this._resuming) return this._resuming;
-    if (!force && perfNow() < this._resumeNextAt) return Promise.resolve(false);
-    const attempt = this._resumeFails + 1;
-    this._log('resume', { kind, state: ctx.state, attempt });
     const call = (fn) => {
       try {
         return Promise.resolve(fn()).catch(() => {});
@@ -1485,6 +1539,15 @@ export class AudioEngine {
       }
     };
     const T = this.hc.resumeTimeoutMs;
+    if (this._resuming) {
+      // Safari can leave a background resume pending. Still use the current tap
+      // synchronously instead of waiting for that Promise to time out.
+      if (force && ctx.state !== 'running') return race(call(() => ctx.resume()), T).then(() => ctx.state === 'running');
+      return this._resuming;
+    }
+    if (!force && perfNow() < this._resumeNextAt) return Promise.resolve(false);
+    const attempt = this._resumeFails + 1;
+    this._log('resume', { kind, state: ctx.state, attempt });
     const clk = ctx.currentTime;
     // Claim the slot before touching the context: suspend()/resume() can fire 'statechange'
     // synchronously, which runs _check() and would otherwise re-enter here.
@@ -1564,10 +1627,12 @@ export class AudioEngine {
     if (win && win.removeEventListener && this._onVis) {
       win.removeEventListener('pageshow', this._onVis);
       win.removeEventListener('focus', this._onVis);
+      win.removeEventListener('online', this._onOnline);
     }
     this._watching = false;
-    this._micWanted = false;
-    this._stopTracks();
+    if (this._onSessionState) this._nav()?.audioSession?.removeEventListener?.('statechange', this._onSessionState);
+    this._onSessionState = null;
+    this._endListening();
     if (this.worker) this.worker.terminate();
     this.worker = null;
     if (this._local) this._local.stopStatus();
@@ -1856,7 +1921,11 @@ export class Synth {
       this.reverb = null;
     }
     this.out.connect(comp);
-    comp.connect(destination);
+    // Leave half a decibel for brief peaks on hard, bright two-hand chords.
+    const headroom = ctx.createGain();
+    headroom.gain.value = 0.945;
+    comp.connect(headroom);
+    headroom.connect(destination);
 
     // Both clicks share a volume control. Only the one used when the microphone
     // is off bypasses the 16th-order high-pass filter.

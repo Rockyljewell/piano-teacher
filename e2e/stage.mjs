@@ -96,6 +96,18 @@ try {
   await page.waitForFunction(() => window.__maestro.session()?.mode === 'wait');
   await page.click('#btn-pause');
   await page.waitForSelector('#pause-menu:not(.hidden)');
+  // A mic interruption while manually paused must leave a way to resume.
+  const interrupt = () => page.evaluate(() => window.__maestro.app.listenLost({ reason: 'mic-ended' }));
+  await interrupt();
+  await page.click('#btn-lost-keys');
+  await page.waitForSelector('#pause-menu:not(.hidden)');
+  assert.equal(await page.evaluate(() => window.__maestro.session().paused), true);
+  await page.click('#btn-resume');
+  // Only an automatic pause resumes immediately after the player chooses keys.
+  await interrupt();
+  await page.click('#btn-lost-keys');
+  assert.equal(await page.evaluate(() => window.__maestro.session().paused), false);
+  await page.click('#btn-pause');
   await page.click('#btn-quit');
   // Leave a count-in waiting for iOS audio, then switch to a new
   // exercise. Resolving the old request must leave the second prep intact.

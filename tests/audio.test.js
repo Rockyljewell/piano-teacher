@@ -98,6 +98,32 @@ test('restored piano tone safely defaults to grand before audio is unlocked', ()
   assert.equal(audio.ctx, null);
 });
 
+test('returning online retries missing piano samples and stops retrying once loaded', async () => {
+  const win = new EventTarget();
+  const audio = new AudioEngine({ env: { window: win } });
+  audio.ctx = { state: 'running', currentTime: 0 };
+  let retries = 0;
+  audio.synth = {
+    failed: 5,
+    load() {
+      retries++;
+      this.failed = 0;
+      return Promise.resolve(true);
+    },
+  };
+  try {
+    await audio.ensureContext();
+    win.dispatchEvent(new Event('online'));
+    win.dispatchEvent(new Event('online'));
+    assert.equal(retries, 1);
+  } finally {
+    audio.dispose();
+  }
+  audio.synth.failed = 1;
+  win.dispatchEvent(new Event('online'));
+  assert.equal(retries, 1, 'listener removed on dispose');
+});
+
 // ---- mic gating (no AudioContext needed) ---------------------------------------------------
 
 describe('AudioEngine mic gating', () => {
@@ -742,6 +768,22 @@ describe('browser: sampled piano, sfx and voice', { skip: skipBrowser }, () => {
       assert.ok(felt.brightness < grand.brightness && grand.brightness < bright.brightness, JSON.stringify(groups));
       assert.ok(soft.rms > 0.005 && soft.rms < 0.65 * grand.rms);
     }
+  });
+
+  test('Bright piano keeps headroom on hard two-hand chords at 44.1 kHz', async () => {
+    const peak = await page.evaluate(async () => {
+      const { Synth } = await import('/js/audio/audio.js');
+      const ctx = new OfflineAudioContext(2, 44100 * 2, 44100);
+      const s = new Synth(ctx, ctx.destination, { tone: 'bright' });
+      await s.load();
+      s.chord([48, 55, 60, 64, 67], 0.1, 0.35, 1);
+      s.chord([36, 43, 48, 55, 60, 64, 67, 72], 1.1, 0.35, 1);
+      const data = await ctx.startRendering();
+      let max = 0;
+      for (let ch = 0; ch < 2; ch++) for (const x of data.getChannelData(ch)) max = Math.max(max, Math.abs(x));
+      return max;
+    });
+    assert.ok(peak > 0.5 && peak < 0.99, `chord peak ${peak}`);
   });
 
   test('stopping a preview cancels its upcoming notes and damps its active voices', async () => {
