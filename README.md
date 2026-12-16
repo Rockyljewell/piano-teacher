@@ -108,6 +108,14 @@ A fast path decides each note from short windows starting at the attack (21–85
 
 It can restart the microphone, run a note test, and save a 15-second recording plus a log to share when something goes wrong.
 
+### Record two lessons for troubleshooting
+
+1. In **Settings → Lesson recordings**, turn on **Record next 2 lessons**. Tap **Set up microphone** if prompted. The mic can capture nearby conversations.
+2. Play two graded pieces with your piano. **REC** shows when audio is being saved. Pauses, demos, free play and placement are excluded. Each piece has a three-minute limit. Tap **REC** to save early and switch recording off. Restarting or leaving an unfinished piece discards that attempt.
+3. Return to **Lesson recordings**. Listen back, then use **Share ZIP** where supported or **Download ZIP**. Attach the ZIP to your chat. It contains a WAV and a JSON log per piece, including expected notes, detections, timing, grades and microphone health.
+
+Nothing uploads automatically. Recording switches off after two pieces or a page reload. Completed recordings stay in this browser until deleted or browser storage is cleared. **Delete recordings** frees space for a new pair and keeps lesson progress intact.
+
 **Held chords.** A struck chord stays on while its keys are down: the classic engine lets a note go only once it has also faded from the raw spectrum, so the fifth or third above a root (whose overtones the note finder cancels) is no longer dropped a second after the attack. See [docs/listening-hold.md](docs/listening-hold.md) and `npm run bench:hold`.
 
 **Soft chord notes.** In free play a chord's weak finger (8-20 dB below the others) used to be missed at the attack: the note finder cancels each note it finds together with the partials it shares with the others, which took most of a quiet fifth or third away before it was judged. A second chance in the classic engine takes such a note back when it is a clear peak of its own and is no overtone of anything found (free play only; a lesson names its notes). See [docs/listening-soft-notes.md](docs/listening-soft-notes.md) and `npm run bench:voiced`.
@@ -133,6 +141,7 @@ node e2e/library.mjs        # song browsing, previews and saved songs
 node e2e/stage.mjs          # playable keys, range controls and lesson demos
 node e2e/ipad-setup.mjs     # touch Chromium, simulated mic cancellation and recovery
 node e2e/ipad-webkit.mjs    # mobile WebKit, touch piano output and simulated mic setup
+node e2e/record-lessons.mjs # record two simulated piano lessons and verify their ZIP
 node e2e/listentest.mjs out/ # listening test recording and note timestamps
 node e2e/gallery.mjs out/   # screenshots of exercises from across the curriculum
 node e2e/keylesson.mjs out/ # the G major key lesson, its guided practice and the Keys section

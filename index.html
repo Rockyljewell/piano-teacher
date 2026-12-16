@@ -34,6 +34,7 @@
             <button id="pill-mic" class="pill mic-pill"></button>
           </div>
         </header>
+        <button id="recording-link" class="hidden" data-go="settings"></button>
         <section class="hero" aria-labelledby="lesson-title">
           <div id="concert" aria-hidden="true"></div>
           <div id="today-level"></div>
@@ -223,6 +224,7 @@
       <div class="stage-wrap">
         <canvas id="stage"></canvas>
         <div id="status-strip" class="status-strip">
+          <button id="lesson-recording" class="hidden" aria-label="Stop recording and save this lesson" title="Stop recording and save this lesson"></button>
           <span id="mic-dot" class="mic-ind" title="Microphone level"><i class="mic-ic"></i><span class="lv"><i></i><i></i><i></i><i></i></span><span class="mic-label">Listening</span></span>
           <span id="feedback-pop" class="feedback-pop"></span>
           <span class="bar-prog"><b id="bar-label"></b><span class="bar"><i id="bar-fill"></i></span></span>
@@ -249,6 +251,7 @@
             <h2>Paused</h2>
             <div class="col">
               <button id="btn-resume" class="btn btn-primary btn-lg">Resume</button>
+              <button id="recording-stop-paused" class="btn hidden">Save &amp; stop recording</button>
               <button id="btn-restart" class="btn">Restart</button>
               <button id="btn-skip" class="btn">Skip this one</button>
               <button id="btn-quit" class="btn btn-ghost">Home</button>
@@ -429,6 +432,32 @@
       <div class="content scroller">
         <header class="page-head"><div><h1>Settings</h1><p class="sub">Sound, lessons, display and listening</p></div></header>
         <div class="settings">
+          <section class="card recording-card" aria-labelledby="recording-title">
+            <div class="recording-head">
+              <span id="recording-icon" aria-hidden="true"></span>
+              <div>
+                <h3 id="recording-title">Lesson recordings</h3>
+                <p id="recording-status" role="status">Checking saved lessons…</p>
+              </div>
+              <label class="switch-row"><span id="recording-label">Record next 2 lessons</span>
+                <input id="record-lessons" type="checkbox" autocomplete="off" aria-describedby="recording-info" disabled>
+              </label>
+            </div>
+            <p class="fine" id="recording-info">Save up to 3 minutes of microphone audio and note timing per graded piece. The mic can pick up nearby voices. Recordings stay in this browser until you delete them. Nothing uploads automatically.</p>
+            <div id="recording-options" class="hidden">
+              <p id="recording-guide"></p>
+              <button class="btn btn-sm hidden" id="recording-setup">Set up microphone</button>
+            </div>
+            <div id="lesson-clips" class="hidden"></div>
+            <div id="recording-export" class="hidden">
+              <p class="fine" id="recording-size"></p>
+              <button id="share-lessons" class="btn btn-sm btn-primary hidden">Share ZIP</button>
+              <a id="download-lessons" class="btn btn-sm hidden">Download ZIP</a>
+              <button id="retry-lessons" class="btn btn-sm hidden">Retry ZIP</button>
+              <button id="delete-lessons" class="btn btn-danger btn-sm">Delete recordings</button>
+            </div>
+            <p id="recording-message" class="fine hidden" role="alert"></p>
+          </section>
           <div class="card form">
             <h3>Sound</h3>
             <div class="tone-picker">

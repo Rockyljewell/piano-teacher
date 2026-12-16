@@ -476,8 +476,12 @@ async function previewTone() {
 $('#tone-preview').innerHTML = `${icon('speaker', 18)} Preview`;
 $('#tone-preview').addEventListener('click', previewTone);
 screen('settings', {
-  leave: stopPreview,
+  leave() {
+    stopPreview();
+    for (const clip of $$('#lesson-clips audio')) clip.pause();
+  },
   enter() {
+    app.refreshRecordings?.();
     updateRails();
     for (const el of $$('#screen-settings [data-set]')) {
       const k = el.dataset.set;

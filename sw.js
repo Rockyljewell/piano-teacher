@@ -13,12 +13,12 @@ const SHELL = new Set([
   'assets/fonts/nunito-latin-wght-normal.woff2', 'assets/fonts/nunito-latin-ext-wght-normal.woff2',
   'assets/models/piano-nn.bin',
   ...modules('', 'app coach placement voice'),
-  ...modules('audio/', 'audio capture-worklet fft listener-worker listener sfx transcriber wav'),
+  ...modules('audio/', 'audio capture-worklet fft lesson-files lesson-take listener-worker listener sfx transcriber wav'),
   ...modules('audio/nn/', 'arbiter-model arbiter frontend hybrid-transcriber model nn-transcriber'),
   ...modules('game/', 'engine'),
   ...modules('music/', 'curriculum fingering generator keylesson listentest midi rng songs theory'),
   ...modules('render/', 'glyphs stage'),
-  ...modules('ui/', 'brand concert core diagnostics glide home keylesson listening listentest placement play prep results screens songart songs'),
+  ...modules('ui/', 'brand concert core diagnostics glide home keylesson listening listentest placement play prep recordings results screens songart songs'),
 ]);
 
 self.addEventListener('install', (event) => {
