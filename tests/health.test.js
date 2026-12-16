@@ -210,6 +210,86 @@ describe('audio health supervisor', () => {
     }
   });
 
+  test('changing to keys restores the iPad audio route, including after a retry', async () => {
+    const r = rig();
+    try {
+      r.audioSession.type = 'playback';
+      await r.a.startMic();
+      const track = r.a.track;
+      r.a.stopMic();
+      assert.equal(track.readyState, 'ended');
+      assert.equal(r.audioSession.type, 'playback');
+      await r.a.startMic();
+      assert.equal(r.gumLog[1].sessionType, 'play-and-record');
+    } finally {
+      r.done();
+    }
+    assert.equal(r.audioSession.type, 'playback');
+  });
+
+  test('switching to keys cancels startup during context unlock or worklet loading', async () => {
+    const r = rig();
+    try {
+      const unlocking = r.a.startMic();
+      r.a.stopMic();
+      assert.equal(await unlocking, false);
+      let loaded;
+      r.ctx.audioWorklet.addModule = () => new Promise((resolve) => { loaded = resolve; });
+      const starting = r.a.startMic();
+      await until(() => loaded);
+      r.a.stopMic();
+      loaded();
+      assert.equal(await starting, false);
+      assert.equal(r.gumLog.length, 0, 'no permission prompt after leaving setup');
+      assert.equal(r.a.micWanted, false);
+    } finally {
+      r.done();
+    }
+  });
+
+  test('a late permission result cannot take over the microphone after a stop and restart', async () => {
+    const r = rig();
+    try {
+      const gum = r.a.env.getUserMedia;
+      let grant;
+      r.a.env.getUserMedia = () => new Promise((resolve) => { grant = resolve; });
+      const first = r.a.startMic();
+      await until(() => grant);
+      r.a.stopMic();
+      r.a.env.getUserMedia = gum;
+      await r.a.startMic();
+      const current = r.a.track;
+      const old = new MockTrack();
+      grant({ getTracks: () => [old] });
+      assert.equal(await first, false);
+      assert.equal(old.readyState, 'ended');
+      assert.equal(r.a.track, current);
+      assert.equal(current.readyState, 'live');
+      assert.equal(r.audioSession.type, 'play-and-record');
+    } finally {
+      r.done();
+    }
+  });
+
+  test('a new tap resumes immediately while an earlier Safari resume is still pending', async () => {
+    const r = rig();
+    try {
+      await r.a.ensureContext();
+      const resume = r.ctx.resume.bind(r.ctx);
+      let pending;
+      r.ctx.resume = () => new Promise((resolve) => { pending = resolve; });
+      r.ctx.setState('interrupted');
+      assert.ok(pending, 'automatic resume started');
+      r.ctx.resume = resume;
+      const tap = r.a.ensureContext();
+      assert.equal(r.ctx.state, 'running', 'used the current gesture before waiting');
+      pending();
+      await tap;
+    } finally {
+      r.done();
+    }
+  });
+
   test('a fresh track muted for a moment is not treated as a failure', async () => {
     const r = rig({ mutedFirst: 120 });
     try {
@@ -407,9 +487,31 @@ describe('audio health supervisor', () => {
       assert.equal(r.gumLog.length, 1);
       assert.equal(r.a.micOn, false);
       assert.equal(r.a.micWanted, false);
+      assert.equal(r.audioSession.type, 'auto');
     } finally {
       r.done();
     }
+  });
+
+  test('a superseded calibration cannot finish a later room measurement', async () => {
+    const a = new AudioEngine();
+    let finishes = 0;
+    a.tr = {
+      noiseRms: 0.001,
+      startCalibration() {},
+      async finishCalibration() { finishes++; return true; },
+    };
+    const first = a.calibrate(0);
+    const second = a.calibrate(10);
+    assert.equal(await first, false);
+    assert.equal(finishes, 0, 'the new measurement is still running');
+    assert.equal(await second, true);
+    assert.equal(finishes, 1);
+    const abandoned = a.calibrate(0);
+    a.stopMic();
+    assert.equal(finishes, 2, 'the stopped mic cannot suppress later notes');
+    assert.equal(await abandoned, false);
+    assert.equal(finishes, 2);
   });
 
   test('calibrate() reports failure when only digital silence arrives', async () => {

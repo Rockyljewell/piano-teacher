@@ -7,15 +7,14 @@ import { isBlack, Key } from '../music/theory.js';
 import { allKeys, signature } from '../music/keylesson.js';
 import { STAGE_VARS, stageOf, levelStars, updateRails, practiceLevel } from './home.js';
 export { STAGE_VARS, stageOf };
-// Wake the audio context and speech on the first touch so UI sounds and Pip's voice work.
-document.addEventListener(
-  'pointerdown',
-  () => {
-    unlockVoice();
-    audio.ensureContext().catch(() => {});
-  },
-  { once: true, capture: true },
-);
+// Touch pointerdown can precede user activation in Safari. Wake on a completed
+// tap, and allow a later gesture to recover from Siri or another interruption.
+function wakeAudio() {
+  if (audio.ctx?.state === 'running') return;
+  unlockVoice();
+  audio.ensureContext().catch(() => {});
+}
+for (const type of ['touchend', 'click', 'keydown']) document.addEventListener(type, wakeAudio, { capture: true, passive: true });
 
 // ---- level intro --------------------------------------------------------------------------
 // The new level at a glance: a stage-coloured coin, the title and concept, a mini keyboard with

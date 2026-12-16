@@ -131,13 +131,15 @@ node e2e/smoke.mjs out/     # full run in headless Chromium: fake mic, adaptive 
 node e2e/home.mjs           # first lesson, microphone release, settings, history and responsive layouts
 node e2e/library.mjs        # song browsing, previews and saved songs
 node e2e/stage.mjs          # playable keys, range controls and lesson demos
+node e2e/ipad-setup.mjs     # touch Chromium, simulated mic cancellation and recovery
+node e2e/ipad-webkit.mjs    # mobile WebKit, touch piano output and simulated mic setup
 node e2e/listentest.mjs out/ # listening test recording and note timestamps
 node e2e/gallery.mjs out/   # screenshots of exercises from across the curriculum
 node e2e/keylesson.mjs out/ # the G major key lesson, its guided practice and the Keys section
 node e2e/handguide.mjs out/ # the get-ready card staying up, the hand guide on the keyboard, Restart and Try again
 ```
 
-The microphone needs a secure context: `localhost` works on a computer, but an iPad needs HTTPS (GitHub Pages provides it).
+The microphone needs a secure connection. Use `localhost` on a computer or HTTPS on an iPad. GitHub Pages provides HTTPS. The WebKit check needs Playwright WebKit or a compatible executable supplied through `WEBKIT_PATH`. It measures Web Audio output and sends a generated piano recording through the capture pipeline. Check speaker volume, microphone permissions and acoustic pickup on a physical device.
 
 ## Deploying
 

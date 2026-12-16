@@ -662,9 +662,15 @@ function healthUp() {
   const shown = !$('#listen-lost').classList.contains('hidden');
   listenDown = null;
   $('#listen-lost').classList.add('hidden');
-  if (pausedForHealth && S.session && S.session.paused && !S.session.finished && $('#pause-menu').classList.contains('hidden')) {
-    S.session.resume();
-    if (shown) flash('Listening again. Here we go!', 'info', 1800);
+  if (S.session?.paused && !S.session.finished && $('#pause-menu').classList.contains('hidden')) {
+    if (pausedForHealth) {
+      S.session.resume();
+      if (shown) flash(S.listenSkipped ? 'On-screen keys ready.' : 'Listening again. Here we go!', 'info', 1800);
+    } else if (shown) {
+      // A manual pause or backgrounding the app already paused this lesson.
+      // Restore the controls hidden by showLost, leaving Resume to the player.
+      $('#pause-menu').classList.remove('hidden');
+    }
   }
   pausedForHealth = false;
 }
@@ -861,6 +867,10 @@ function drawPrep() {
 }
 
 export function stopPlay(keepScreen) {
+  clearTimeout(lostTimer);
+  listenDown = null;
+  pausedForHealth = false;
+  $('#listen-lost').classList.add('hidden');
   releaseInputs();
   S.free = false;
   cancelPrep();
