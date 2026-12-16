@@ -631,7 +631,7 @@ function serve() {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/__health_test.html') {
       res.writeHead(200, { 'content-type': 'text/html' });
-      return res.end('<!doctype html><meta charset="utf-8"><title>health test</title><body></body>');
+      return res.end('<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>health test</title><body></body>');
     }
     const file = path.join(ROOT, path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -655,7 +655,7 @@ if (!skipBrowser) {
   for (let i = 0; i < 24; i++) notes.push({ midi: i % 2 ? 64 : 60, t: 1.5 + i * 0.7, dur: 0.45, vel: 0.6 });
   fs.writeFileSync(wavPath, toWav(renderPiano(notes, { sr, length: 19 }), sr));
   try {
-    browser = await pw.chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`, '--autoplay-policy=no-user-gesture-required'] });
+    browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wavPath}`, '--autoplay-policy=no-user-gesture-required'] });
   } catch (e) {
     skipBrowser = `Chromium not available (${String(e.message).split('\n')[0]})`;
   }

@@ -52,9 +52,10 @@ $('#btn-exp-go').addEventListener('click', () => {
   S.placementCue = null;
   const intro = 'Great! I will give you a few short pieces for both hands. Just play what you can. If it goes well they get harder, and if not, easier. Ready?';
   $('#placement-note').textContent = "Short pieces for both hands. They get harder when you do well and easier when you don't, until we find your level.";
+  const visit = S.visit;
   const t0 = performance.now();
   // Give the student time to read (or hear) the explanation, then start test 1.
-  say(intro).then(() => setTimeout(() => S.screen === 'placement' && app.runActivity(first), Math.max(300, 3000 - (performance.now() - t0))));
+  say(intro).then(() => setTimeout(() => S.visit === visit && app.runActivity(first), Math.max(300, 3000 - (performance.now() - t0))));
 });
 
 // Skip the test: start from the very beginning.

@@ -2,13 +2,15 @@
 
 A web app for iPad that listens to you play a real piano, grades every note in real time, finds your level with a short adaptive test, and then teaches you step by step from your very first note to master level. Your coach is Pip, a penguin who talks you through it.
 
-**Use it:** https://rockyljewell.github.io/piano-teacher/
+**[Open Maestro](https://rockyljewell.github.io/piano-teacher/)**
 
-1. Open the link in Safari on your iPad. Optionally tap *Share → Add to Home Screen* for a full-screen app that also works offline.
-2. Put the iPad on the piano's music stand in landscape and tap **Start**.
-3. Allow the microphone, stay quiet for two seconds while Maestro measures the room, then play middle C.
-4. Say how much you've played before. The **placement test** is a series of short two-handed pieces. Each test gets harder if you did well and easier if you struggled, until Maestro has narrowed down your level (usually 5–6 tests).
-5. From there lessons run hands-free: each exercise is graded, Pip tells you how it went, and the next one starts automatically.
+1. Open Maestro in a browser. On iPad, use Safari in landscape and choose *Share → Add to Home Screen* for full-screen practice.
+2. Choose **Find my level** for a short placement test or **Start at Level 1** to begin with middle C.
+3. To play an acoustic piano, put your device on the music stand, allow microphone access and stay quiet for two seconds. Play middle C, then C, E and G together. You can also choose **Use keys or MIDI** to play on screen, on your computer keyboard or with a compatible MIDI keyboard.
+4. If you chose placement, select your experience and play a few short pieces. Maestro adjusts the difficulty as you go, usually finding your level in five or six pieces.
+5. From there, lessons run hands-free. Pip gives feedback after each exercise and the next one starts automatically.
+
+The first online visit saves the app and listening model for offline use once the service worker finishes installing. Piano samples are cached as they load. A synthesized piano covers notes whose samples are unavailable. Your level, progress, saved songs and settings stay in this browser.
 
 ## What it does
 
@@ -31,9 +33,11 @@ A web app for iPad that listens to you play a real piano, grades every note in r
 - **Adaptive placement.** A Bayesian estimate of your level (0–40) is updated after every test. It starts from how much you said you've played. Scores of 92%+ jump two levels up, 80%+ one level up, under 70% never goes harder, and under 55% steps down. The test stops once the estimate is narrow enough (5 to 9 tests). Every test uses both hands.
 - **Moving-line display, like a typing game.** A scrolling grand staff moves past a fixed playhead. Pitch-coloured notes fall onto a keyboard overlay that lights up the keys to play. Note names and finger numbers show at beginner levels.
 - **Procedurally generated music.** Every exercise is new: a chord progression first, then a melody that lands on chord tones, then a left-hand part in the level's style (long bass notes, block chords, broken chords, Alberti bass, walking bass, octaves, sevenths, counter-melody).
-- **Free songs to learn.** 41 public-domain songs in 76 arrangements, from three-note tunes for level 1 to Chopin, Joplin and Satie. Each song has an easy version first. You can also import any MIDI file, and the Songs screen links to free sheet-music libraries (Mutopia, IMSLP, Musopen, CPDL, Hymnary). See [docs/SONGS.md](docs/SONGS.md).
+- **Free songs to learn.** 41 public-domain songs in 76 arrangements, from three-note tunes for level 1 to Chopin, Joplin and Satie. Search by title or composer, filter by level, tap a heart to save a song or preview an arrangement at your chosen tempo with one or both hands. You can also import any MIDI file, and the Songs screen links to free sheet-music libraries (Mutopia, IMSLP, Musopen, CPDL, Hymnary). See [docs/SONGS.md](docs/SONGS.md).
 - **A coach with a voice.** Pip speaks using the iPad's built-in text-to-speech (Web Speech API): free, offline and private, with nothing to download. Pip never talks while you're being graded, and the microphone pauses while Maestro itself makes sound, so the app never grades its own voice, piano demos or sound effects.
-- **Sound.** "Hear it first" demos use a sampled grand piano. Sound effects are synthesized, and the ones that play during a piece sit in a high frequency band that the listener ignores.
+- **Piano tone.** Compare **Grand**, **Soft felt** and **Bright** in Settings. The selected tone applies to demos, song previews and playable keys. Short musical cues mark progress and level-ups.
+- **Free play.** Tap the displayed range to zoom the keyboard, shift the range with the arrows and slide across keys to play a glissando.
+- **Progress.** Choose a point in the score history or use the arrow keys to see the details of that exercise. On Learn, the daily goal shows the past week of practice.
 - **Lessons and rhythm.** Lessons cycle through warm-ups (note reading, scales, arpeggios, chords), sight-reading and rhythm drills. Tempo mode keeps moving; wait mode stops until you play the right notes. There's a mastery meter per level, a daily XP goal and a streak.
 - **Other input.** A Web MIDI keyboard works where the browser supports it (not iPad Safari). The on-screen keys are touchable, and a computer keyboard works too (A W S E D F T G… = C4 upward).
 
@@ -112,7 +116,7 @@ Known limits: pop music with singing on a TV, and ringing glasses in the top two
 
 ## Development
 
-No build step: it's plain ES modules.
+Maestro uses plain ES modules and needs no build step. The end-to-end scripts require Playwright and Chromium. Set `URL` to test another local server and `CHROMIUM_PATH` to use a system Chromium in the checks below for home, library, stage, microphone setup and lessons.
 
 ```sh
 npm start              # serves on http://localhost:8080
@@ -124,6 +128,10 @@ npm run bench:hold     # held notes: kept while the keys are down, let go soon a
 npm run bench:voiced   # free-play chords with a soft top note: heard whole? (needs the benchmark pianos)
 npm run fit            # refit the listener's confidence model
 node e2e/smoke.mjs out/     # full run in headless Chromium: fake mic, adaptive placement, every screen
+node e2e/home.mjs           # first lesson, microphone release, settings, history and responsive layouts
+node e2e/library.mjs        # song browsing, previews and saved songs
+node e2e/stage.mjs          # playable keys, range controls and lesson demos
+node e2e/listentest.mjs out/ # listening test recording and note timestamps
 node e2e/gallery.mjs out/   # screenshots of exercises from across the curriculum
 node e2e/keylesson.mjs out/ # the G major key lesson, its guided practice and the Keys section
 node e2e/handguide.mjs out/ # the get-ready card staying up, the hand guide on the keyboard, Restart and Try again

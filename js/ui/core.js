@@ -9,12 +9,13 @@ export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export const coach = new Coach();
-export const audio = new AudioEngine();
+export const audio = new AudioEngine({ pianoTone: coach.settings.pianoTone });
 export const stage = new Stage($('#stage'));
 
 // Mutable app state shared by the UI modules.
 export const S = {
   screen: 'home',
+  visit: 0, // distinguish a return to the same screen while an earlier prompt is pending
   activity: null,
   piece: null,
   session: null,
@@ -205,6 +206,7 @@ let booted = false;
 export function show(name, params, opts = {}) {
   const prev = S.screen;
   if (prev !== name && screens[prev] && screens[prev].leave) screens[prev].leave();
+  if (prev !== name) S.visit++;
   S.screen = name;
   const dir = !booted ? 'none' : opts.dir || navDir(prev, name);
   booted = true;
@@ -357,9 +359,16 @@ export function openOverlay(el) {
   if (!el) return;
   clearTimeout(el._closeT);
   el.classList.remove('hidden', 'closing');
+  // Allow the sheet to finish populating before placing keyboard focus.
+  if (el.getAttribute('aria-modal') === 'true') {
+    el._opener = document.activeElement;
+    queueMicrotask(() => el.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }));
+  }
 }
 export function closeOverlay(el) {
   if (!el || el.classList.contains('hidden')) return;
+  el._opener?.focus({ preventScroll: true });
+  el._opener = null;
   if (reducedMotion()) {
     el.classList.add('hidden');
     return;
@@ -371,3 +380,17 @@ export function closeOverlay(el) {
     el.classList.remove('closing');
   }, MOTION.fast);
 }
+
+// Only modal dialogs trap Tab. Non-modal prep cards leave the keyboard available.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab') return;
+  const modal = $$('[aria-modal="true"]').filter(el => el.getClientRects().length && !el.closest('.closing, [inert]')).at(-1);
+  if (!modal) return;
+  const controls = $$('button:enabled, input:enabled, select:enabled, a[href]', modal).filter(el => el.getClientRects().length);
+  const first = controls[0], last = controls.at(-1);
+  const focus = document.activeElement;
+  if (!modal.contains(focus) || focus === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  }
+});

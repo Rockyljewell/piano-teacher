@@ -207,6 +207,7 @@ export function cancelPrep() {
 async function startFromPrep(why) {
   const p = S.prep;
   if (!p) return;
+  const piece = S.piece;
   S.prep = null;
   leaveUI();
   if (why === 'note') app.flash && app.flash('Great, here we go!', 'info', 1400);
@@ -229,7 +230,9 @@ async function startFromPrep(why) {
     }
     if (typeof audio.logEvent === 'function') audio.logEvent('count-in', r);
   } else if (typeof audio.resume === 'function') await audio.resume();
-  if (S.screen !== 'play' || S.piece == null) return;
+  // Listening can take several seconds to recover. During that wait a
+  // different lesson, demo or restart may have taken over the stage.
+  if (S.screen !== 'play' || !piece || S.piece !== piece || S.demo || S.prep || S.session) return;
   app.startSession(p.mode);
   if (r && r.ok === false && !S.listenSkipped && app.listenLost) app.listenLost({ ...(audio.health || {}), ...r });
 }

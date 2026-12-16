@@ -61,7 +61,10 @@ export const SFX_ALIASES = {
   sparkle: 'perfect',
   wrongNote: 'wrong',
 };
-export const resolveSfx = (name) => (SFX_INFO[name] ? name : SFX_ALIASES[name] || null);
+export const resolveSfx = (name) => {
+  if (SFX_NAMES.includes(name)) return name;
+  return typeof SFX_ALIASES[name] === 'string' ? SFX_ALIASES[name] : null;
+};
 
 // Lower edge of the mic-safe band (Hz) and the highest frequency the transcriber analyses.
 export const SAFE_BAND_HZ = 10500;
@@ -179,6 +182,7 @@ export class Sfx {
     const d = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
     this.names = SFX_NAMES;
+    this.lastCue = new Map();
   }
 
   isMicSafe(name) {
@@ -197,13 +201,21 @@ export class Sfx {
 
   // Play a sound. opts: { when (AudioContext time, default now), volume (0..1 multiplier),
   // level (combo), on (toggle), reverse (whoosh) }. Returns the sound's duration in seconds
-  // (from `when` until silent), or 0 for an unknown name.
+  // (from `when` until silent), or 0 if no sound was played.
   play(name, opts = {}) {
-    const fn = SOUNDS[resolveSfx(name)];
+    const cue = resolveSfx(name);
+    const fn = SOUNDS[cue];
     if (!fn) return 0;
     opts = opts || {};
     const t = Math.max(opts.when ?? 0, this.ctx.currentTime + 0.004);
     this._v = clamp(opts.volume ?? 1, 0, 1.5);
+    if (!this._v || !this.volume) return 0;
+    // A chord can produce several grades in one frame. Don't pile up identical
+    // glints and overload the speaker. Count-in and combo cues are independent.
+    if (cue === 'hit' || cue === 'perfect' || cue === 'wrong' || cue === 'miss') {
+      if (Math.abs(t - (this.lastCue.get(cue) ?? -Infinity)) < 0.055) return 0;
+      this.lastCue.set(cue, t);
+    }
     try {
       return fn.call(this, t, opts) || 0;
     } catch (e) {
@@ -328,12 +340,17 @@ export class Sfx {
     return end;
   }
 
-  // Piano note via the Synth when its samples are ready, else the warm voice.
+  // Route piano jingles through the same volume control as every other effect.
+  // User-played notes and lesson demos retain their independent dynamics.
   _piano(midi, t, dur, vel, o = {}) {
     const s = this.synth;
-    if (s && s.hasSampleNear && s.hasSampleNear(midi)) {
-      s.note(midi, t, dur, clamp(vel * this._v * (this.volume / 0.8), 0.05, 1));
-      return t + dur + 0.6;
+    if (s) {
+      const send = this.ctx.createGain();
+      send.gain.value = this._v;
+      send.connect(this.full);
+      send.connect(this._room());
+      s.note(midi, t, dur, vel, { destination: send });
+      return t + dur + (s.releaseTime?.(midi) ?? 0.6);
     }
     return this._warm(hz(midi), t, { gain: 0.09 * vel, tau: Math.max(0.25, dur * 0.6), wet: true, ...o });
   }
@@ -408,30 +425,29 @@ export class Sfx {
 }
 
 // Each returns its duration in seconds. `this` is the Sfx instance, t the start time.
-const C5 = 72;
 const SOUNDS = {
   // ---- full range: UI ----
   tap(t) {
-    this._noise(t, { freq: 3200, q: 1.3, a: 0.0006, tau: 0.004, gain: 0.2, dur: 0.03 });
-    this._tone(1760, t, { a: 0.001, tau: 0.012, gain: 0.05 });
-    return 0.06;
+    // A short felt tap with a little wooden resonance.
+    this._noise(t, { freq: 2100, q: 1.6, a: 0.001, tau: 0.005, gain: 0.105, dur: 0.04 });
+    this._tone(hz(84), t, { glideTo: hz(76), glideTime: 0.018, a: 0.0015, tau: 0.011, gain: 0.08 });
+    return 0.08;
   },
   toggle(t, o) {
-    const [f1, f2] = o.on === false ? [1760, 1318.5] : [1318.5, 1760];
-    this._noise(t, { freq: 2800, q: 1.5, tau: 0.003, gain: 0.12, dur: 0.02 });
-    this._glass(f1, t, { gain: 0.06, tau: 0.03 });
-    this._glass(f2, t + 0.06, { gain: 0.07, tau: 0.05 });
+    const [a, b] = o.on === false ? [79, 72] : [72, 79];
+    this._glass(hz(a), t, { gain: 0.065, tau: 0.023 });
+    this._glass(hz(b), t + 0.048, { gain: 0.085, tau: 0.036 });
     return 0.3;
   },
   whoosh(t, o) {
-    const dur = 0.42;
+    const dur = 0.24;
     const sweep = o.reverse
       ? [
-          [0.2, 2600],
+          [0.08, 2100],
           [dur, 320],
         ]
       : [
-          [0.22, 2800],
+          [0.12, 2300],
           [dur, 700],
         ];
     this._noise(t, {
@@ -440,16 +456,16 @@ const SOUNDS = {
       freq: o.reverse ? 900 : 300,
       sweep,
       q: 0.9,
-      gain: 0.16,
-      curve: Array.from(glintCurve(32, 0.2, dur, 0.09)),
+      gain: 0.1,
+      curve: Array.from(glintCurve(32, 0.09, dur, 0.055)),
       pan: o.reverse ? 0.2 : -0.2,
     });
     return dur + 0.05;
   },
   success(t) {
-    this._bell(hz(84), t, { gain: 0.09, tau: 0.3, wet: true, pan: -0.1 });
-    this._bell(hz(91), t + 0.09, { gain: 0.08, tau: 0.45, wet: true, pan: 0.1 });
-    this._glass(hz(96), t + 0.09, { gain: 0.025, tau: 0.3, wet: true });
+    this._glass(hz(76), t, { gain: 0.07, tau: 0.115, wet: true, pan: -0.12 });
+    this._glass(hz(79), t + 0.075, { gain: 0.065, tau: 0.12, wet: true });
+    this._bell(hz(84), t + 0.15, { gain: 0.06, tau: 0.16, index: 0.8, ratio: 2, wet: true, pan: 0.12 });
     return 1.3;
   },
   bloop(t) {
@@ -458,9 +474,9 @@ const SOUNDS = {
     return 0.4;
   },
   error(t) {
-    this._tone(220, t, { type: 'triangle', a: 0.004, hold: 0.05, tau: 0.02, gain: 0.13, lowpass: 1400 });
-    this._tone(207.65, t + 0.12, { type: 'triangle', a: 0.004, hold: 0.07, tau: 0.03, gain: 0.13, lowpass: 1400 });
-    return 0.45;
+    this._warm(hz(64), t, { gain: 0.09, tau: 0.036, lowpass: 1400 });
+    this._warm(hz(60), t + 0.1, { gain: 0.075, tau: 0.06, lowpass: 900 });
+    return 0.53;
   },
   star1(t) {
     return star.call(this, t, 1);
@@ -477,24 +493,19 @@ const SOUNDS = {
     return 1.3;
   },
   levelup(t) {
-    // arpeggio C4 E4 G4 C5, then a full C major chord with a sparkle cascade on top
-    [60, 64, 67, 72].forEach((m, i) => this._piano(m, t + i * 0.085, 0.3, 0.55 + i * 0.05));
-    const tc = t + 0.4;
-    [48, 60, 67, 72, 76].forEach((m) => this._piano(m, tc, 1.3, 0.7));
-    [96, 100, 103, 108, 103, 108].forEach((m, i) => this._glass(hz(m), tc + 0.05 + i * 0.06, { gain: 0.03, tau: 0.25, wet: true, pan: i % 2 ? 0.35 : -0.35 }));
-    this._bell(hz(91), tc, { gain: 0.035, tau: 0.6, wet: true });
+    // Lift the E–G–C success motif an octave, then roll a C6/9 under the high C.
+    [64, 67, 72, 76, 79].forEach((m, i) => this._piano(m, t + i * 0.085, 0.34, 0.49 + i * 0.04));
+    const tc = t + 0.5;
+    [48, 55, 64, 69, 74, 84].forEach((m, i) => this._piano(m, tc + i * 0.021, 1.14, i === 5 ? 0.75 : 0.55));
+    [88, 91, 96].forEach((m, i) => this._glass(hz(m), tc + 0.18 + i * 0.072, { gain: 0.022, tau: 0.21, wet: true, pan: (i - 1) * 0.3 }));
     return 2.6;
   },
   complete(t) {
-    // "sol-do-mi-re ... do" cadence
-    const b = 0.13;
-    this._piano(67, t, 0.2, 0.55);
-    this._piano(C5, t + b, 0.2, 0.6);
-    this._piano(76, t + 2 * b, 0.28, 0.65);
-    this._piano(74, t + 3.4 * b, 0.14, 0.55);
-    const te = t + 4.4 * b;
-    [48, 55, 64, 67, 72].forEach((m) => this._piano(m, te, 1.1, 0.68));
-    this._glass(hz(96), te, { gain: 0.03, tau: 0.35, wet: true });
+    this._piano(64, t, 0.32, 0.56);
+    this._piano(67, t + 0.13, 0.29, 0.62);
+    this._piano(72, t + 0.32, 0.89, 0.72);
+    [48, 55, 62, 64].forEach((m, i) => this._piano(m, t + 0.3 + i * 0.012, 0.88, 0.5));
+    this._glass(hz(84), t + 0.32, { gain: 0.026, tau: 0.21, wet: true });
     return 2.2;
   },
   countdown(t) {
@@ -526,15 +537,13 @@ const SOUNDS = {
 
   // ---- mic-safe: in play ----
   hit(t) {
-    this._glint(12000, t, { dur: 0.045, gain: 0.1 });
+    this._glint(12000, t, { dur: 0.038, gain: 0.048 });
     return 0.06;
   },
   perfect(t) {
-    this._glint(11800, t, { dur: 0.04, gain: 0.1, echo: true });
-    this._glint(12600, t + 0.035, { dur: 0.04, gain: 0.11, echo: true });
-    this._glint(13400, t + 0.07, { dur: 0.06, gain: 0.12, echo: true });
-    this._air(t, { dur: 0.16, from: 15500, to: 13000, q: 4, gain: 0.025 });
-    return 0.45;
+    this._glint(11800, t, { dur: 0.035, gain: 0.061 });
+    this._glint(13200, t + 0.042, { dur: 0.044, gain: 0.045 });
+    return 0.1;
   },
   combo(t, o) {
     const lvl = clamp(Math.round(o.level ?? 1), 1, 8);
@@ -548,9 +557,9 @@ const SOUNDS = {
     return 0.25;
   },
   wrong(t) {
-    this._glint(12800, t, { dur: 0.08, glideTo: 11400, gain: 0.1 });
-    this._glint(12200, t + 0.1, { dur: 0.09, glideTo: 11200, gain: 0.08 });
-    return 0.22;
+    this._glint(12800, t, { dur: 0.085, glideTo: 11400, gain: 0.058 });
+    this._air(t, { dur: 0.14, from: 14200, to: 12000, gain: 0.03 });
+    return 0.15;
   },
   count(t) {
     this._glint(12000, t, { dur: 0.05, gain: 0.15 });

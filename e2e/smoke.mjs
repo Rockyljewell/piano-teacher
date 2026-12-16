@@ -27,6 +27,7 @@ const wav = path.resolve(out, 'fake-mic.wav');
 fs.writeFileSync(wav, toWav(renderPiano(notes, { sr, length: 17 }), sr));
 
 const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=no-user-gesture-required'],
 });
 const page = await browser.newPage({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, hasTouch: true });

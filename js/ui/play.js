@@ -92,11 +92,12 @@ function placementProgress(act) {
 
 export function play(piece, act) {
   stopPlay(true);
-  S.free = false;
   $('#screen-play').classList.remove('free');
   $('#screen-play').classList.toggle('placement', !!act.placement);
   S.piece = piece;
   $('#free-display').classList.add('hidden');
+  $('#free-range').classList.add('hidden');
+  $('#btn-pause').classList.remove('hidden');
   $('#results').classList.add('hidden');
   $('#pause-menu').classList.add('hidden');
   show('play');
@@ -123,7 +124,9 @@ export function play(piece, act) {
   } else prog.classList.add('hidden');
   const mode = act.mode || 'tempo';
   hideCoachCard(true);
-  if (wantsPrep(piece, act)) {
+  if (act.demoFirst) startDemo(mode);
+  else if (wantsPrep(piece, act)) {
+    resetHud(mode, { ready: true });
     enterPrep(piece, act, mode);
     loop();
   } else {
@@ -137,7 +140,6 @@ export function play(piece, act) {
     const line = S.placementCue === 'harder' ? "Nice! Here's a trickier one." : S.placementCue === 'easier' ? "Let's try an easier one." : 'Play what you can. Both hands!';
     flash(line, 'info', 3200);
   }
-  if (act.demoFirst) startDemo();
   acquireWakeLock();
 }
 app.play = play;
@@ -145,7 +147,7 @@ app.play = play;
 function resizeStage() {
   stage.resize();
   placeStrip();
-  placePrep();
+  placePrepCard();
   placeCoachCard();
 }
 app.stageLayout = () => stage.L;
@@ -155,9 +157,40 @@ function placeStrip() {
   const strip = $('#status-strip');
   if (!L || !L.strip) return;
   strip.style.top = `${Math.round(L.strip.y + (L.strip.h - 36) / 2)}px`;
-  // the count-in sits in the middle of the falling-notes lane
-  if (L.fall && L.fall.h > 200) $('#countdown').style.top = `${Math.round(L.fall.y + L.fall.h * 0.46)}px`;
-  else $('#countdown').style.top = '';
+  const cd = $('#countdown');
+  const area = L.fall.h > 0 ? L.fall : L.staff;
+  cd.style.top = `${Math.round(area.y + area.h / 2)}px`;
+  cd.style.transform = `scale(${Math.max(0.35, Math.min(1, area.h / 210))})`;
+}
+
+// If there is no roll, or it cannot fit the card, use the space above
+// the keyboard instead. The starting keys must always remain playable.
+function placePrepCard() {
+  placePrep();
+  if (!stage.L || !S.prep) return;
+  const { kb, fall } = stage.L;
+  if (fall.h >= 220 && stage.w >= 720) return;
+  const card = $('#prep');
+  card.style.maxHeight = `${Math.max(70, kb.y - 48)}px`;
+  const top = Math.max(0, Math.min(fall.y + 8, kb.y - card.offsetHeight - 42));
+  card.style.top = `${Math.round(top)}px`;
+}
+
+function resetHud(mode, { ready = false } = {}) {
+  const piece = S.piece;
+  $('#hud-score').textContent = '–';
+  $('#hud-combo').textContent = '0';
+  $('#hud-combo').parentElement.classList.remove('hot');
+  $('#hud-bpm').textContent = String(piece.bpm);
+  const m = $('#btn-mode');
+  m.classList.toggle('on', mode === 'wait');
+  m.setAttribute('aria-checked', String(mode === 'wait'));
+  m.classList.toggle('hidden', !!piece.waitOnly);
+  const beats = piece.beatsPer / (piece.ts.compound ? 1.5 : 1);
+  $('#hud-beats').innerHTML = '<i></i>'.repeat(Math.round(beats));
+  $('#btn-pause').disabled = ready || S.demo;
+  $('#countdown').innerHTML = '';
+  $('#countdown').classList.remove('go', 'pulse');
 }
 
 // Play the piece again from the top: Restart in the pause menu and "Try again" on the results.
@@ -173,10 +206,10 @@ export function restartPiece(mode) {
   stage.clearFx && stage.clearFx();
   $('#results').classList.add('hidden');
   $('#pause-menu').classList.add('hidden');
-  $('#hud-score').textContent = '–';
-  $('#hud-combo').textContent = '0';
   S.combo = 0;
+  resetHud(mode, { ready: true });
   enterPrep(piece, again, mode);
+  placePrepCard();
   loop();
 }
 app.restartPiece = restartPiece;
@@ -195,7 +228,7 @@ export function startSession(mode, { demo = false } = {}) {
   S.ghostKeys.clear();
   S.band = null;
   glide.reset();
-  S.scheduledTicks.clear();
+  resetTicks();
   S.timingRecent = [];
   S.timingLast = '';
   S.lastTap = -1;
@@ -206,17 +239,13 @@ export function startSession(mode, { demo = false } = {}) {
   stage.clearFx && stage.clearFx();
   $('#results').classList.add('hidden');
   $('#pause-menu').classList.add('hidden');
-  $('#hud-score').textContent = '–';
-  $('#hud-combo').textContent = '0';
-  $('#hud-bpm').textContent = String(piece.bpm);
-  const m = $('#btn-mode');
-  m.classList.toggle('on', mode === 'wait');
-  m.setAttribute('aria-checked', String(mode === 'wait'));
-  m.classList.toggle('hidden', !!piece.waitOnly);
-  $('#hud-beats').innerHTML = Array.from({ length: piece.ts.num > 4 ? 2 : piece.beatsPer }, () => '<i></i>').join('');
+  resetHud(mode);
   const level = S.activity ? S.activity.level ?? piece.level : piece.level;
-  const session = new Session(piece, {
+  // Reading drills normally wait forever for input. A demo must follow
+  // the piano clock even when the exercise itself is wait-only.
+  const session = new Session(demo ? { ...piece, waitOnly: false } : piece, {
     mode,
+    countInBeats: demo ? 0.5 : undefined,
     level: level || 1,
     clock: () => audio.now(),
     latency: coach.settings.latencyMs / 1000,
@@ -227,10 +256,15 @@ export function startSession(mode, { demo = false } = {}) {
   S.startedAt = audio.now();
   session.start();
   if (app.listenTestStart) app.listenTestStart(session, piece, S.activity); // (records the mic for the listening test)
-  sfx('countin');
+  if (!demo) sfx('countin');
   loop();
 }
 app.startSession = startSession;
+
+function resetTicks() {
+  audio.synth?.stopTicks();
+  S.scheduledTicks.clear();
+}
 
 function scheduleTicks() {
   const s = S.session;
@@ -252,7 +286,7 @@ function scheduleTicks() {
     if (S.scheduledTicks.has(key)) continue;
     S.scheduledTicks.add(key);
     const inBar = lead ? Math.abs(b - s.lead.from) < 1e-6 : (((b % piece.beatsPer) + piece.beatsPer) % piece.beatsPer) < 1e-6;
-    audio.synth.tick(Math.max(audio.ctx.currentTime, t - audio.now() + audio.ctx.currentTime), inBar);
+    audio.synth.tick(Math.max(audio.ctx.currentTime, t - audio.now() + audio.ctx.currentTime), inBar, !audio.micWanted);
   }
 }
 
@@ -266,7 +300,7 @@ function onSessionEvent(ev) {
     S.bestCombo = Math.max(S.bestCombo, S.combo);
     S.judged++;
     S.credit += ev.grade === 'perfect' ? 1 : ev.grade === 'great' ? 0.9 : ev.grade === 'good' ? 0.75 : 0.5;
-    S.lastKind.set(ev.note.midi, { kind: 'good', t: performance.now() });
+    S.lastKind.set(ev.note.midi, { kind: 'good', hand: ev.note.hand, t: performance.now() });
     // Wait mode has no timing: colour by how cleanly the note was found, not early/late.
     const col = ev.wait ? (ev.grade === 'perfect' ? GRADE_COLORS.perfect : ev.grade === 'great' ? GRADE_COLORS.great : '#6F4BF2') : gradeColor(ev.grade, ev.errMs);
     stage.burst(ev.note.midi, col, ev.grade === 'perfect' ? 10 : 7, { grade: ev.grade });
@@ -417,7 +451,7 @@ function placeCoachCard() {
   const el = $('#coach-card');
   const L = stage.L;
   if (!el || !L || !L.fall) return;
-  const top = L.fall.h > 120 ? L.fall.y + 10 : L.strip.y + L.strip.h + 4;
+  const top = L.fall.h >= 170 ? L.fall.y + 10 : Math.max(0, L.kb.y - el.offsetHeight - 12);
   el.style.top = `${Math.round(top)}px`;
 }
 function esc(t) {
@@ -436,7 +470,7 @@ function onLoop(ev) {
     // Wait mode: the app plays the bar first, counts the student in, then waits for its notes.
     const want = ev.expected && ev.expected.length ? noteName(ev.expected[0], S.piece.key) : '';
     showCoachCard({ eyebrow: `Bar ${ev.bar} · try ${n}`, title: `Let's try bar ${ev.bar} again`, text: `Listen first, then I'll count you in${want ? ` - start on ${want}` : ''}. ${tip}`, pose: 'listen', until: 'go' });
-    S.scheduledTicks.clear();
+    resetTicks();
     playBar(ev.bar);
     return;
   }
@@ -446,7 +480,7 @@ function onLoop(ev) {
   }
   const title = ev.slowed ? `Bar ${ev.bar} again, a bit slower` : `Let's try bar ${ev.bar} again`;
   showCoachCard({ eyebrow: `Bar ${ev.bar} · try ${n}`, title, text: tip, pose: ev.slowed ? 'think' : 'hello', until: 'go' });
-  S.scheduledTicks.clear();
+  resetTicks();
   stage.clearFx && stage.clearFx();
 }
 
@@ -473,7 +507,7 @@ function chooseLoop(choice) {
   const s = S.session;
   if (!s || !s.offer) return;
   hideCoachCard(true);
-  S.scheduledTicks.clear();
+  resetTicks();
   s.chooseLoop(choice);
 }
 $('#coach-card').addEventListener('click', (e) => {
@@ -575,17 +609,16 @@ function micDot() {
   md.classList.toggle('on', on && !micHeld && !listenDown);
   md.classList.toggle('held', on && micHeld && !listenDown);
   md.classList.toggle('lost', !!listenDown);
-  const label = listenDown
-    ? 'Mic stopped · tap to check'
-    : !on
-      ? 'On-screen keys'
-      : micHeld
-        ? heldWhy === 'talk'
-          ? 'Not listening while I talk'
-          : heldWhy === 'play'
-            ? 'Not listening while I play'
-            : 'Listening paused'
-        : 'Listening';
+  const compact = stage.w <= 640;
+  let label = 'Listening';
+  if (listenDown) label = compact ? 'Mic lost' : 'Mic stopped · tap to check';
+  else if (!on) label = audio.midiOn ? 'MIDI' : compact ? 'Touch' : 'On-screen keys';
+  else if (micHeld) {
+    if (compact) label = 'Paused';
+    else if (heldWhy === 'talk') label = 'Not listening while I talk';
+    else if (heldWhy === 'play') label = 'Not listening while I play';
+    else label = 'Listening paused';
+  }
   const lab = md.querySelector('.mic-label');
   if (lab.textContent !== label) lab.textContent = label;
   const bars = md.querySelectorAll('.lv i');
@@ -616,7 +649,7 @@ function healthDown(ev) {
   listenDown = ev;
   if (S.screen !== 'play') return;
   if (S.session && !S.session.finished && !S.session.paused && !S.demo) {
-    S.session.pause();
+    pauseSession();
     pausedForHealth = true;
   }
   clearTimeout(lostTimer);
@@ -630,7 +663,6 @@ function healthUp() {
   listenDown = null;
   $('#listen-lost').classList.add('hidden');
   if (pausedForHealth && S.session && S.session.paused && !S.session.finished && $('#pause-menu').classList.contains('hidden')) {
-    S.scheduledTicks.clear();
     S.session.resume();
     if (shown) flash('Listening again. Here we go!', 'info', 1800);
   }
@@ -665,6 +697,7 @@ $('#btn-lost-check').addEventListener('click', () => {
 });
 $('#btn-lost-keys').addEventListener('click', () => {
   S.listenSkipped = true;
+  audio.stopMic();
   listenDown = null;
   healthUp();
 });
@@ -691,7 +724,9 @@ function barProgress(shown) {
   const bar = Math.min(total, Math.floor(beat / p.beatsPer) + 1);
   const li = s.loopInfo;
   const fill = Math.max(0, shown ?? s.beat); // (glides back with the view)
-  const label = s.beat < 0 && !li ? `${total} bar${total === 1 ? '' : 's'}` : li ? loopLabel(li) : `Bar ${bar} of ${total}`;
+  let label = stage.w < 370 ? `${bar} / ${total}` : `Bar ${bar} of ${total}`;
+  if (li) label = stage.w < 760 ? `Bar ${li.bar} · ${li.attempt}` : loopLabel(li);
+  else if (s.beat < 0) label = `${total} bar${total === 1 ? '' : 's'}`;
   $('#status-strip .bar-prog').classList.toggle('looping', !!li);
   const el = $('#bar-label');
   if (el.textContent !== label) el.textContent = label;
@@ -752,7 +787,16 @@ export function loop() {
     for (const [m] of audio.heard) {
       if (S.ghostKeys.has(m)) continue;
       const lk = S.lastKind.get(m);
-      heard.set(m, { kind: lk && nowP - lk.t < 1500 ? lk.kind : 'neutral' });
+      heard.set(m, lk && nowP - lk.t < 1500 ? lk : { kind: 'neutral' });
+    }
+    // The demo is a model to copy. Light its sounding keys, without
+    // feeding synthetic events into the listener or showing missed notes.
+    if (S.demo) {
+      for (const e of S.piece.events) {
+        if (e.beat > s.beat) break;
+        if (e.rest || s.beat >= e.beat + e.dur) continue;
+        for (const m of e.midis) heard.set(m, { kind: 'demo', hand: e.hand });
+      }
     }
     const waitEvents = new Set();
     const waiting = s.playMode === 'wait';
@@ -776,7 +820,8 @@ export function loop() {
       pulseBeat: s.beat,
       hideBefore: s.clearBefore,
       fadeBefore: view.fade,
-      status: s.status,
+      status: S.demo ? null : s.status,
+      demo: S.demo,
       hints,
       heard,
       waitMode: waiting,
@@ -816,6 +861,8 @@ function drawPrep() {
 }
 
 export function stopPlay(keepScreen) {
+  releaseInputs();
+  S.free = false;
   cancelPrep();
   stopBarDemo();
   hideCoachCard(true);
@@ -824,14 +871,12 @@ export function stopPlay(keepScreen) {
   S.ghostKeys.clear();
   cancelAnimationFrame(S.raf);
   clearTimeout(S.autoTimer);
-  clearTimeout(S.demoTimer);
   if (S.session) S.session.finished = true;
   S.session = null;
   audio.setExpected([]);
   audio.setRange(null);
-  if (S.demoHandle) S.demoHandle.stop();
-  S.demoHandle = null;
-  S.demo = false;
+  cancelDemo();
+  stage.clearFx();
   if (audio.synth) audio.synth.stopAll();
   clearTimeout(S.finishTimer);
   clearTimeout(S.goTimer);
@@ -848,9 +893,14 @@ $('#btn-exit').addEventListener('click', () => {
   stopPlay();
   show('home');
 });
-function pause() {
-  if (!S.session || S.free || S.session.finished) return;
+function pauseSession() {
+  releaseInputs();
+  resetTicks();
   S.session.pause();
+}
+function pause() {
+  if (!S.session || S.free || S.session.finished || S.demo) return;
+  pauseSession();
   fillViewMenu();
   $('#pause-menu').classList.remove('hidden');
   sfx('tap');
@@ -858,7 +908,6 @@ function pause() {
 $('#btn-pause').addEventListener('click', pause);
 $('#btn-resume').addEventListener('click', () => {
   $('#pause-menu').classList.add('hidden');
-  S.scheduledTicks.clear();
   S.session.resume();
 });
 $('#btn-restart').addEventListener('click', () => restartPiece(S.session.mode));
@@ -888,48 +937,84 @@ $('#btn-quit').addEventListener('click', () => {
   show('home');
 });
 $('#btn-mode').addEventListener('click', () => {
-  if (!S.session || S.piece.waitOnly) return;
-  sfx('toggle', { on: S.session.mode !== 'wait' });
-  startSession(S.session.mode === 'wait' ? 'tempo' : 'wait');
+  if (S.demo || (!S.session && !S.prep) || S.piece.waitOnly) return;
+  const mode = (S.prep || S.session).mode === 'wait' ? 'tempo' : 'wait';
+  sfx('toggle', { on: mode === 'wait' });
+  if (S.prep) {
+    S.prep.mode = mode;
+    resetHud(mode, { ready: true });
+  } else startSession(mode);
 });
 function changeTempo(d) {
   if (!S.piece) return;
   S.piece.bpm = Math.max(30, Math.min(200, S.piece.bpm + d));
   sfx('tap');
-  startSession(S.session ? S.session.mode : 'tempo');
+  if (S.prep) resetHud(S.prep.mode, { ready: true });
+  else startSession(S.session?.mode || 'tempo');
 }
 $('#btn-tempo-down').addEventListener('click', () => changeTempo(-5));
 $('#btn-tempo-up').addEventListener('click', () => changeTempo(5));
 
 // Demo ("Listen" / "Hear it first"): the piano plays the piece while the playhead moves. The
 // engine schedules with lookahead and keeps the mic held until the sound has decayed.
-async function startDemo() {
-  if (!S.piece) return;
-  const mode = S.session ? S.session.mode : S.prep ? S.prep.mode : S.activity?.mode || 'tempo';
-  cancelPrep();
-  await audio.ensureContext();
-  startSession('tempo', { demo: true });
-  S.demo = true;
+function setDemo(on) {
+  S.demo = on;
+  const btn = $('#btn-listen');
+  btn.innerHTML = on ? `${icon('close', 20)}<span>Stop</span>` : `${icon('speaker', 22)}<span>Listen</span>`;
+  btn.title = on ? 'Stop the demo' : 'Hear how it should sound';
+  btn.setAttribute('aria-label', btn.title);
+  for (const el of $$('#btn-pause, #btn-mode, #btn-tempo-down, #btn-tempo-up')) el.disabled = on;
+}
+
+let demoRequest = 0;
+async function startDemo(mode = S.prep?.mode || S.session?.mode || S.activity?.mode || 'tempo') {
+  const piece = S.piece;
+  if (!piece || S.demo) return;
+  stopVoice();
+  stopPlay(true);
+  setDemo(true);
+  const request = demoRequest;
   S.demoMode = mode;
+  try {
+    await audio.ensureContext();
+  } catch {
+    if (request === demoRequest) {
+      cancelDemo();
+      restartPiece(mode);
+      flash('Sound unavailable. Check your audio settings.', 'info');
+    }
+    return;
+  }
+  if (request !== demoRequest || S.screen !== 'play') return;
+  startSession('tempo', { demo: true });
   const s = S.session;
-  if (S.demoHandle) S.demoHandle.stop();
-  S.demoHandle = typeof audio.playDemo === 'function' ? audio.playDemo(S.piece, { timeOfBeat: (b) => s.timeOfBeat(b) }) : null;
+  S.demoHandle = audio.playDemo(piece, { timeOfBeat: (b) => s.timeOfBeat(b) });
   flash(`${icon('speaker', 18)} Listen first…`, 'info', 3000);
 }
 app.startDemo = startDemo;
+
+function cancelDemo() {
+  demoRequest++;
+  S.demoHandle?.stop();
+  S.demoHandle = null;
+  if (S.demo) setDemo(false);
+}
+
 $('#btn-listen').addEventListener('click', () => {
   sfx('tap');
-  startDemo();
+  if (!S.demo) return startDemo();
+  cancelDemo();
+  restartPiece(S.demoMode);
 });
-function endDemo() {
-  S.demo = false;
+
+async function endDemo() {
   const h = S.demoHandle;
-  const restart = () => {
-    S.demoHandle = null;
-    if (S.screen === 'play' && S.piece && !S.demo) startSession(S.demoMode || 'tempo');
-  };
-  if (h && h.done) Promise.race([h.done, new Promise((r) => setTimeout(r, 2500))]).then(() => setTimeout(restart, 200));
-  else S.demoTimer = setTimeout(restart, 600);
+  if (!h) return;
+  await Promise.race([h.done, new Promise((resolve) => setTimeout(resolve, 2500))]);
+  // Stopping or leaving mid-tail must never restart a different exercise.
+  if (S.demoHandle !== h || S.screen !== 'play') return;
+  cancelDemo();
+  startSession(S.demoMode);
 }
 
 // Display options live in the pause sheet.
@@ -958,52 +1043,133 @@ $('#view-menu').addEventListener('change', (e) => {
 });
 
 // ---- input: on-screen keys and computer keyboard --------------------------------------------
-const touches = new Map();
-$('#stage').addEventListener('pointerdown', (e) => {
-  const r = e.currentTarget.getBoundingClientRect();
-  const m = stage.keyAt(e.clientX - r.left, e.clientY - r.top);
-  if (m == null) return;
+// A physical key and several fingertips may all hold the same piano key.
+// Start it once, and damp it only after the last holder lifts.
+const inputs = new Map(); // pointerId or keyboard code -> pitch (null when sliding outside)
+const voices = new Map(); // pitch -> shared press
+function moveInput(id, midi, velocity = 0.7) {
+  const prev = inputs.get(id);
+  if (prev === midi) return;
+  inputs.set(id, midi);
+  const old = voices.get(prev);
+  if (old && --old.holders === 0) {
+    voices.delete(prev);
+    if (old.sounding) audio.noteOff(prev, audio.now(), 'touch');
+  }
+  if (midi == null) return;
+  const current = voices.get(midi);
+  if (current) {
+    current.holders++;
+    return;
+  }
+  const press = { holders: 1, sounding: false };
+  voices.set(midi, press);
+  const strike = () => {
+    // A tap may have ended while Safari was waking the audio context.
+    if (voices.get(midi) !== press) return;
+    press.sounding = true;
+    audio.noteOn(midi, audio.now(), velocity, 'touch');
+  };
+  if (audio.ctx?.state === 'running') strike();
+  else audio.ensureContext().then(strike, () => {
+    if (voices.get(midi) === press) flash('Check your audio settings.', 'info');
+  });
+}
+
+function releaseInput(id) {
+  if (!inputs.has(id)) return;
+  moveInput(id, null);
+  inputs.delete(id);
+}
+function releaseInputs() {
+  for (const id of inputs.keys()) releaseInput(id);
+}
+function canPlay() {
+  return S.screen === 'play' && !S.demo && (S.free || S.prep || (S.session && !S.session.finished && !S.session.paused));
+}
+function pointerKey(e) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return stage.keyAt(e.clientX - rect.left, e.clientY - rect.top);
+}
+function velocity(e) {
+  // A mouse or touch screen without pressure support reports 0.5.
+  return e.pressure > 0 ? 0.4 + e.pressure * 0.6 : 0.7;
+}
+const canvas = $('#stage');
+canvas.addEventListener('pointerdown', (e) => {
+  if (!canPlay() || e.button !== 0) return;
+  const midi = pointerKey(e);
+  if (midi == null) return;
   e.currentTarget.setPointerCapture(e.pointerId);
-  touches.set(e.pointerId, m);
-  audio.ensureContext().then(() => audio.noteOn(m, audio.now(), 0.7, 'touch'));
+  moveInput(e.pointerId, midi, velocity(e));
 });
-const endTouch = (e) => {
-  const m = touches.get(e.pointerId);
-  if (m == null) return;
-  touches.delete(e.pointerId);
-  audio.noteOff(m, audio.now(), 'touch');
-};
-$('#stage').addEventListener('pointerup', endTouch);
-$('#stage').addEventListener('pointercancel', endTouch);
+canvas.addEventListener('pointermove', (e) => {
+  if (!inputs.has(e.pointerId)) return;
+  if (!canPlay()) return releaseInput(e.pointerId);
+  moveInput(e.pointerId, pointerKey(e), velocity(e));
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(type, (e) => releaseInput(e.pointerId));
+}
 
 const KEYMAP = { a: 60, w: 61, s: 62, e: 63, d: 64, f: 65, t: 66, g: 67, y: 68, h: 69, u: 70, j: 71, k: 72, o: 73, l: 74, p: 75, ';': 76 };
-const keysDown = new Set();
 window.addEventListener('keydown', (e) => {
-  if (e.target.closest && e.target.closest('input, select, textarea')) return;
-  if (e.key === ' ' && S.screen === 'play') {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !canPlay()) return;
+  if (e.target.closest?.('input, select, textarea, [contenteditable]')) return;
+  if (e.key === ' ' && !S.free && !e.target.closest?.('button')) {
     e.preventDefault();
     pause();
     return;
   }
   const base = KEYMAP[e.key.toLowerCase()];
-  if (base == null || keysDown.has(e.key) || e.repeat) return;
-  keysDown.add(e.key);
-  const m = base + (e.shiftKey ? -12 : 0);
-  audio.ensureContext().then(() => audio.noteOn(m, audio.now(), 0.7, 'touch'));
-});
-window.addEventListener('keyup', (e) => {
-  const base = KEYMAP[e.key.toLowerCase()];
-  keysDown.delete(e.key);
   if (base == null) return;
-  audio.noteOff(base, audio.now(), 'touch');
-  audio.noteOff(base - 12, audio.now(), 'touch');
+  moveInput(e.code || e.key.toLowerCase(), base + (e.shiftKey ? -12 : 0));
 });
+window.addEventListener('keyup', (e) => releaseInput(e.code || e.key.toLowerCase()));
+window.addEventListener('blur', releaseInputs);
 
 window.addEventListener('resize', () => {
-  if (S.screen === 'play') resizeStage();
+  if (S.screen !== 'play') return;
+  resizeStage();
+  if (S.free) renderRange();
 });
 
 // ---- free play ----------------------------------------------------------------------------
+// The full 88-key overview tracks a real piano. Zoom to playable keys for
+// touch, keeping middle C visible on either side of the phone breakpoint.
+let overview = false;
+let octave = 4;
+function renderRange() {
+  const wide = stage.w >= 600;
+  octave = Math.max(1, Math.min(wide ? 6 : 7, octave));
+  const low = octave === 1 ? 21 : (octave + 1) * 12;
+  const high = Math.min(108, (octave + (wide ? 3 : 2)) * 12);
+  const zoom = $('#free-zoom');
+  const label = overview ? '88 keys' : `${noteName(low)}–${noteName(high)}`;
+  const action = overview ? 'Zoom in' : 'Show all keys';
+  zoom.innerHTML = `${icon('pianokeys', 19)}${label}`;
+  zoom.title = action;
+  zoom.setAttribute('aria-label', `${label}. ${action}`);
+  $('#free-lower').disabled = !overview && low === 21;
+  $('#free-higher').disabled = !overview && high === 108;
+  stage.setRange(overview ? [21, 108] : [low, high]);
+}
+function changeRange(step) {
+  releaseInputs();
+  if (step === 0) overview = !overview;
+  else {
+    overview = false;
+    octave += step;
+  }
+  renderRange();
+  sfx('tap');
+}
+$('#free-lower').innerHTML = icon('back', 20);
+$('#free-higher').innerHTML = icon('fwd', 20);
+$('#free-lower').addEventListener('click', () => changeRange(-1));
+$('#free-higher').addEventListener('click', () => changeRange(1));
+$('#free-zoom').addEventListener('click', () => changeRange(0));
+
 export function startFreePlay() {
   app.withListening(() => {
     stopPlay(true);
@@ -1016,11 +1182,16 @@ export function startFreePlay() {
     S.activity = null;
     S.history = [];
     show('play');
-    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: false, noteColors: true });
+    $('#free-range').classList.remove('hidden');
+    $('#btn-pause').classList.add('hidden');
+    stage.setOptions({ showStaff: false, showFalling: true, showHints: false, showNames: true, noteColors: true });
     stage.setPiece(null, [21, 108]);
-    requestAnimationFrame(() => resizeStage());
+    resizeStage();
+    overview = audio.micOn || audio.midiOn;
+    octave = stage.w >= 600 ? 3 : 4;
+    renderRange();
     $('#hud-title').textContent = 'Free play';
-    $('#hud-sub').textContent = 'Play anything. Every note I hear lights up.';
+    $('#hud-sub').textContent = 'Tap the range to zoom.';
     $('#hud-progress').classList.add('hidden');
     $('#hud-bpm').textContent = '';
     $('#hud-beats').innerHTML = '';
@@ -1034,7 +1205,7 @@ export function startFreePlay() {
 }
 app.startFreePlay = startFreePlay;
 
-const IDLE = `<div class="fd-idle">${pip('listen', 110)}<div class="bubble tail-left">I'm listening… play anything!</div></div>`;
+const IDLE = `<div class="fd-idle">${pip('listen', 110)}<div class="bubble tail-left">Play a note or a chord</div></div>`;
 function drawFree() {
   const heard = new Map();
   for (const [m] of audio.heard) heard.set(m, { kind: 'neutral' });
@@ -1075,10 +1246,17 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (S.screen === 'play') acquireWakeLock();
     if (audio.ctx && audio.ctx.state !== 'running') audio.ctx.resume().catch(() => {});
-  } else if (S.session && !S.session.finished && !S.session.paused && !S.free) {
-    S.session.pause();
-    fillViewMenu();
-    $('#pause-menu').classList.remove('hidden');
+  } else {
+    releaseInputs();
+    if (S.demo) {
+      cancelDemo();
+      restartPiece(S.demoMode);
+    }
+    if (S.session && !S.session.finished && !S.session.paused && !S.free) {
+      pauseSession();
+      fillViewMenu();
+      $('#pause-menu').classList.remove('hidden');
+    }
   }
 });
 

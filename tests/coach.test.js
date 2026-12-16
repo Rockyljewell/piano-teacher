@@ -230,3 +230,31 @@ test('new settings default on and survive old saved data', () => {
   assert.equal(c.settings.autoLatency, true);
   assert.equal(c.settings.latencyMs, 30);
 });
+
+test('current streak includes yesterday but expires after missing a full day', () => {
+  const coach = new Coach(mem());
+  const date = new Date();
+  const key = () => `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  coach.s.streak = { days: 3, last: key() };
+  assert.equal(coach.summary().streak, 3);
+  date.setDate(date.getDate() - 1);
+  coach.s.streak.last = key();
+  assert.equal(coach.summary().streak, 3);
+  date.setDate(date.getDate() - 1);
+  coach.s.streak.last = key();
+  assert.equal(coach.summary().streak, 0);
+});
+
+test('resetting lesson progress keeps the piano tone and saved song list', () => {
+  const store = mem();
+  const coach = new Coach(store);
+  assert.equal(coach.settings.pianoTone, 'grand');
+  coach.setLevel(12);
+  coach.s.savedSongs = ['fur-elise'];
+  coach.setSetting('pianoTone', 'felt');
+  coach.reset();
+  const reloaded = new Coach(store);
+  assert.equal(reloaded.s.placed, false);
+  assert.equal(reloaded.settings.pianoTone, 'felt');
+  assert.deepEqual(reloaded.s.savedSongs, ['fur-elise']);
+});
