@@ -86,7 +86,8 @@
 .hero-actions { display: flex; gap: 12px; margin: 20px 0 6px; flex-wrap: wrap; }
 .hero-actions .btn { min-height: 52px; padding: 0 20px; font-size: 18px; }
 .hero-actions .btn-sun { --b-bg: #ffda5c; --b-line: #ffdc64; --b-edge: #efa931; color: #39254a; }
-.hero-actions .btn-onbrand { --b-bg: #ffffff20; --b-line: #ffffff5c; --b-edge: #341d9c77; }
+/* The keyboard sits behind the second action on narrower tablet screens. */
+.hero-actions .btn-onbrand { --b-bg: #6240cc; --b-line: #ffffff80; --b-edge: #341d9c77; }
 .dashboard { display: grid; grid-template-columns: minmax(0,1fr) clamp(325px,34%,408px); align-items: start; gap: 22px; margin-top: 28px; }
 .side { display: grid; gap: 18px; position: sticky; top: 0; }
 .goal { display: grid; grid-template-columns: auto 1fr; gap: 16px 18px; align-items: center; padding: 18px 22px; }
@@ -172,6 +173,9 @@
   .ring .v b { font-size: 21px; }
   .ring .v small { font-size: 11px; }
   .hero p { font-size: 16px; }
+}
+@media (min-width: 681px) and (max-width: 1024px) {
+  #concert { mask-image: linear-gradient(to right, transparent 12%, black 36%); }
 }
 @media (max-width: 680px) {
   .goal { display: grid; grid-template-columns: 70px 1fr; padding: 16px 20px; }
