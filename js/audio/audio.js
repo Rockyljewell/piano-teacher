@@ -237,6 +237,9 @@ export class AudioEngine {
     this._workerAlive = 0;
     this._workerNextAt = 0;
     this._workerRestarts = 0;
+    this._lessonSeq = 0;
+    this._activeLesson = null;
+    this._captures = new Map(); // active stream plus any stops awaiting a final worker message
     // health
     const w = perfNow();
     this._clk = { t: 0, wall: w, runSince: w };
@@ -874,8 +877,11 @@ export class AudioEngine {
         this.worker.postMessage(m, transfer || []);
       } catch (e) {
         this._log('worker', { event: 'post-failed', message: String((e && e.message) || e) });
+        return false;
       }
     } else if (this._local) this._local.command(m);
+    else return false;
+    return true;
   }
 
   _onWorklet(d) {
@@ -914,6 +920,12 @@ export class AudioEngine {
         break;
       case 'status':
         this._onStatus(m);
+        break;
+      case 'lessonChunk':
+        this._lessonChunk(m);
+        break;
+      case 'lessonEnd':
+        this._endLessonCapture(m.id, m.reason);
         break;
       case 'error':
         this._log('listener-error', { message: m.message });
@@ -1075,6 +1087,7 @@ export class AudioEngine {
   }
 
   _stopTracks() {
+    this._stopLessonCapture(this._activeLesson, 'interrupted');
     // Stop measuring before another track starts. A transcriber reset alone
     // keeps the noise measurement open, suppressing notes on the next track.
     if (this._calibration?.measuring) this.tr.finishCalibration();
@@ -1175,6 +1188,7 @@ export class AudioEngine {
     if (w < this._workerNextAt) return;
     this._workerNextAt = w + 5000;
     this._workerRestarting = true;
+    this._interruptCaptures();
     this._log('worker', { event: 'restart', why });
     this.releaseMicNotes('listener-restart');
     try {
@@ -1241,6 +1255,7 @@ export class AudioEngine {
   _noteSeen(midi, t, confidence, gated) {
     const n = this.recentNotes;
     n.push({ midi, t: Math.round(t * 1000) / 1000, confidence: Math.round(confidence * 100) / 100, gated, at: Math.round(perfNow()), delayMs: Math.round((this.now() - t) * 1000) });
+    this._emit('detected', n[n.length - 1]);
     if (n.length > 200) n.shift();
   }
 
@@ -1484,6 +1499,7 @@ export class AudioEngine {
     const visible = this._isVisible();
     const context = this._effectiveContext(w);
     const mic = this._micStatus(w, context);
+    if (this._activeLesson && (!visible || mic !== 'live')) this._stopLessonCapture(this._activeLesson, 'interrupted');
     if (mic === 'live') {
       if (!this._liveSince) this._liveSince = w;
       if (w - this._liveSince > this.hc.liveResetMs) this._reacqFails = 0;
@@ -1633,6 +1649,7 @@ export class AudioEngine {
     if (this._onSessionState) this._nav()?.audioSession?.removeEventListener?.('statechange', this._onSessionState);
     this._onSessionState = null;
     this._endListening();
+    this._interruptCaptures();
     if (this.worker) this.worker.terminate();
     this.worker = null;
     if (this._local) this._local.stopStatus();
@@ -1712,6 +1729,92 @@ export class AudioEngine {
       holds: this.holdInfo(),
       settings: { sensitivity: this.sensitivity, strictness: this.strictness ?? null, noisyRoom: this.noisyRoom ?? null, range: this._range || null, tailMs: this.tailMs },
     };
+  }
+
+  // Opt-in lesson audio uses the existing microphone only. Chunks own their
+  // Float32Arrays. stop() permits an immediate new take, while the previous
+  // worker stream can still deliver its final samples before onEnd(reason).
+  startLessonCapture({ onChunk, onEnd = () => {}, maxSeconds = 180 } = {}) {
+    if (typeof onChunk !== 'function' || typeof onEnd !== 'function' || !this.ctx || !this.tr || !this._isVisible()) return null;
+    if (this._workerRestarting || this._activeLesson || this._captures.size >= 4 || this.track?.enabled === false) return null;
+    const now = perfNow();
+    this._sampleClock(now);
+    if (this._micStatus(now, this._effectiveContext(now)) !== 'live') return null;
+    const maxFrames = Math.floor(maxSeconds * this.ctx.sampleRate);
+    if (!Number.isSafeInteger(maxFrames) || maxFrames <= 0) return null;
+    const id = ++this._lessonSeq;
+    const fromFrame = Math.round(this.ctx.currentTime * this.ctx.sampleRate);
+    const capture = { id, onChunk, onEnd, timer: null, closing: false };
+    this._captures.set(id, capture);
+    this._activeLesson = id;
+    const scriptProcessor = this.mode === 'main-sp';
+    if (!this._send({ type: 'lessonStart', id, epoch: this._epoch, fromFrame, maxFrames, scriptProcessor })) {
+      this._captures.delete(id);
+      this._activeLesson = null;
+      return null;
+    }
+    this._armCaptureTimeout(capture);
+    return { stop: () => this._stopLessonCapture(id, 'stopped') };
+  }
+
+  _armCaptureTimeout(capture) {
+    clearTimeout(capture.timer);
+    // A mismatched cached worker or a frozen listener might never acknowledge
+    // the stream, even when ordinary listener status messages are arriving.
+    capture.timer = unref(setTimeout(() => {
+      this._stopLessonCapture(capture.id, 'error');
+      this._endLessonCapture(capture.id, 'error');
+    }, this.hc.workerStaleMs + (capture.closing ? 0 : 1000)));
+  }
+
+  _lessonChunk({ id, samples, sampleRate, startFrame }) {
+    const capture = this._captures.get(id);
+    if (!capture) return;
+    if (capture.stopFrame != null) {
+      // Worklet data and UI commands use different ports. A busy worker may
+      // receive the stop command after blocks recorded past the user's tap.
+      if (startFrame >= capture.stopFrame) return;
+      if (startFrame + samples.length > capture.stopFrame) samples = samples.slice(0, capture.stopFrame - startFrame);
+    }
+    if (!capture.closing) {
+      this._armCaptureTimeout(capture);
+      this._send({ type: 'lessonAck', id });
+    }
+    try {
+      capture.onChunk({ samples, sampleRate, startFrame });
+    } catch (e) {
+      this._log('lesson-chunk-error', { message: String(e) });
+      this._stopLessonCapture(id, 'error');
+      this._endLessonCapture(id, 'error');
+    }
+  }
+
+  _stopLessonCapture(id, reason) {
+    const capture = this._captures.get(id);
+    if (!capture || capture.closing) return;
+    this._activeLesson = null;
+    capture.closing = true;
+    if (this.worker) capture.stopFrame = Math.round(this.ctx.currentTime * this.ctx.sampleRate);
+    this._armCaptureTimeout(capture);
+    if (!this._send({ type: 'lessonStop', id, reason })) this._endLessonCapture(id, 'error');
+  }
+
+  _endLessonCapture(id, reason) {
+    const capture = this._captures.get(id);
+    if (!capture) return;
+    if (this._activeLesson === id) this._activeLesson = null;
+    this._captures.delete(id);
+    clearTimeout(capture.timer);
+    try {
+      capture.onEnd(reason);
+    } catch (e) {
+      this._log('lesson-end-error', { message: String(e) });
+    }
+  }
+
+  _interruptCaptures() {
+    // There will be no further messages once a worker has been terminated.
+    for (const id of this._captures.keys()) this._endLessonCapture(id, 'interrupted');
   }
 
   // Record `seconds` of the raw microphone signal: {samples, sampleRate, startFrame} or null.

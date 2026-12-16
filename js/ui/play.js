@@ -10,6 +10,7 @@ import { noteName, chordName, Key } from '../music/theory.js';
 import { icon, pip } from './brand.js';
 import { wantsPrep, enterPrep, cancelPrep, prepNote, prepDrawState, placePrep, guideDrawState } from './prep.js';
 import { ViewGlide } from './glide.js';
+import { recorder } from './recordings.js';
 
 // Grade colours (docs/brand/playful/spec.md): Perfect = sun, Great = mint, early = blue, late = orange.
 export const GRADE_COLORS = { perfect: '#FFC23D', great: '#20C07A', early: '#2F9BFF', late: '#FF9A2E', wrong: '#FF5A6A' };
@@ -215,6 +216,7 @@ export function restartPiece(mode) {
 app.restartPiece = restartPiece;
 
 export function startSession(mode, { demo = false } = {}) {
+  recorder.discard();
   const piece = S.piece;
   cancelPrep();
   if (!demo) hideCoachCard(true);
@@ -255,6 +257,7 @@ export function startSession(mode, { demo = false } = {}) {
   S.session = session;
   S.startedAt = audio.now();
   session.start();
+  if (!demo) recorder.start(session, S.activity);
   if (app.listenTestStart) app.listenTestStart(session, piece, S.activity); // (records the mic for the listening test)
   if (!demo) sfx('countin');
   loop();
@@ -291,6 +294,7 @@ function scheduleTicks() {
 }
 
 function onSessionEvent(ev) {
+  recorder.event(ev);
   if (S.demo) {
     if (ev.type === 'finish') endDemo();
     return;
@@ -778,6 +782,7 @@ export function loop() {
     const s = S.session;
     if (!s) return;
     s.update();
+    recorder.sync();
     scheduleTicks();
     const expected = s.expectedNotes(1);
     const expKey = expected.map((n) => n.midi).join(',');
@@ -867,6 +872,7 @@ function drawPrep() {
 }
 
 export function stopPlay(keepScreen) {
+  recorder.discard();
   clearTimeout(lostTimer);
   listenDown = null;
   pausedForHealth = false;
@@ -907,6 +913,7 @@ function pauseSession() {
   releaseInputs();
   resetTicks();
   S.session.pause();
+  recorder.sync();
 }
 function pause() {
   if (!S.session || S.free || S.session.finished || S.demo) return;
