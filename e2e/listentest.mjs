@@ -27,6 +27,7 @@ const wav = path.resolve(out, 'fake-mic-lt.wav');
 fs.writeFileSync(wav, toWav(renderPiano(notes, { sr, length: 17 }), sr));
 
 const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=no-user-gesture-required'],
 });
 const page = await browser.newPage({ viewport: { width: 1180, height: 820 }, hasTouch: true });
@@ -48,7 +49,12 @@ const info = await page.evaluate(() => {
 });
 console.log('piece:', info);
 if (!(await page.evaluate(() => !!window.__maestro.session()))) {
-  await page.evaluate(() => window.__maestro.audio.noteOn(window.__maestro.app.prepStarts()[0], window.__maestro.audio.now(), 0.7, 'touch'));
+  await page.evaluate(() => {
+    const { app, audio } = window.__maestro;
+    const midi = app.prepStarts()[0];
+    audio.noteOn(midi, audio.now(), 0.7, 'touch');
+    audio.noteOff(midi);
+  });
   await page.waitForFunction(() => !!window.__maestro.session(), null, { timeout: 10000 });
 }
 console.log('mode:', await page.evaluate(() => window.__maestro.session().mode));
@@ -59,7 +65,7 @@ const played = await page.evaluate(async () => {
   const s = window.__maestro.session();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let n = 0;
-  for (let guard = 0; guard < 400 && !s.done; guard++) {
+  for (let guard = 0; guard < 400 && !s.finished; guard++) {
     const exp = s.expectedNotes(1);
     if (!exp.length) {
       await sleep(80);
@@ -67,7 +73,9 @@ const played = await page.evaluate(async () => {
     }
     for (const x of exp) audio.noteOn(x.midi, audio.now(), 0.7, 'touch');
     n += exp.length;
-    await sleep(900);
+    await sleep(180);
+    for (const x of exp) audio.noteOff(x.midi);
+    await sleep(720);
   }
   return n;
 });
@@ -87,4 +95,4 @@ await page.screenshot({ path: path.join(out, 'listentest-done.png') });
 const errors = logs.filter((l) => /error|pageerror/i.test(l));
 console.log(errors.join('\n') || 'no console errors');
 await browser.close();
-if (!links.length || errors.length) process.exit(1);
+if (!links.some((name) => name.endsWith('.wav')) || exp?.length !== info.notes || !exp.every((e) => e.t != null) || errors.length) process.exit(1);

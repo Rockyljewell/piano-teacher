@@ -105,11 +105,14 @@ export const DEFAULT_SETTINGS = {
   repeatBars: true, // bar loop: a missed bar is played again before moving on (engine LOOP_RULES)
   voice: true,
   sounds: true,
+  pianoTone: 'grand',
   noteColors: 'auto', // colour-coded notes for beginners
 };
 
-function today() {
-  const d = new Date();
+// Use local calendar days. The day across a daylight-saving boundary can be 23 or 25 hours.
+function localDay(d, offset = 0) {
+  d = new Date(d);
+  d.setDate(d.getDate() + offset);
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
@@ -249,9 +252,10 @@ export class Coach {
   }
 
   reset() {
-    const settings = this.s.settings;
+    const { settings, savedSongs } = this.s;
     this.s = this._fresh();
     this.s.settings = settings;
+    if (savedSongs) this.s.savedSongs = savedSongs;
     this.save();
   }
 
@@ -614,14 +618,14 @@ export class Coach {
     s.stats.seconds += seconds;
     s.stats.pieces += 1;
     s.stats.notes += result.hits;
-    const d = today();
+    const now = Date.now();
+    const d = localDay(now);
     if (s.streak.last !== d) {
-      const y = new Date(Date.now() - 86400000);
-      const yd = `${y.getFullYear()}-${y.getMonth() + 1}-${y.getDate()}`;
+      const yd = localDay(now, -1);
       s.streak.days = s.streak.last === yd ? s.streak.days + 1 : 1;
       s.streak.last = d;
     }
-    s.history.push({ t: Date.now(), level, kind: activity.kind, mode: result.mode, score: result.score, bpm: piece.bpm, placement: !!activity.placement, loops: result.loopCount || 0, check: !!activity.check });
+    s.history.push({ t: now, level, kind: activity.kind, mode: result.mode, score: result.score, bpm: piece.bpm, placement: !!activity.placement, loops: result.loopCount || 0, check: !!activity.check });
     if (s.history.length > 500) s.history.splice(0, s.history.length - 500);
 
     // XP: pays for the work done (see xpFor).
@@ -847,10 +851,12 @@ export class Coach {
     const s = this.s;
     const recent = s.history.filter((h) => !h.placement).slice(-20);
     const avg = recent.length ? Math.round(recent.reduce((a, h) => a + h.score, 0) / recent.length) : 0;
-    const d = today();
+    const now = Date.now();
+    const d = localDay(now);
+    const streak = s.streak.last === d || s.streak.last === localDay(now, -1) ? s.streak.days : 0;
     const todayXp = s.daily && s.daily.date === d ? s.daily.xp : 0;
     return {
-      level: s.level, info: levelInfo(s.level), mastery: this.mastery(), avg, stats: s.stats, streak: s.streak.days, history: s.history, levels: LEVELS,
+      level: s.level, info: levelInfo(s.level), mastery: this.mastery(), avg, stats: s.stats, streak, history: s.history, levels: LEVELS,
       xp: s.xp || 0, todayXp, dailyGoal: s.settings.dailyGoal || 50, plan: s.placed ? this.planStatus() : null,
     };
   }

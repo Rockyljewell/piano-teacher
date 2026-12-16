@@ -36,7 +36,7 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
   const owner = new Map(notes.map((n, i) => [n.midi, { ...n, i }]));
   const movedAt = new Map(moves.map((m) => [m.at, m]));
   const KH = Z.kh;
-  let bed = `<rect x="2" y="6" width="${(b - a + 1) * Z.wk + 4}" height="${KH}" rx="8" fill="#E6D6BC"/>`;
+  let bed = `<rect x="2" y="6" width="${(b - a + 1) * Z.wk + 4}" height="${KH}" rx="8" fill="#D6D2EC"/>`;
   let whites = '',
     blacks = '',
     labels = '',
@@ -46,7 +46,7 @@ export function keyboardSvg({ hand, notes, moves = [], size = 'lg' }) {
   for (let w = a; w <= b; w++) {
     const m = wMidi(w);
     const own = owner.get(m);
-    whites += `<rect class="kb-k" data-m="${m}" x="${X(w) + 1}" y="2" width="${Z.wk - 2}" height="${KH}" rx="6" fill="${own ? H.soft : '#fff'}" stroke="#E6D6BC" stroke-width="1.5"/>`;
+    whites += `<rect class="kb-k" data-m="${m}" x="${X(w) + 1}" y="2" width="${Z.wk - 2}" height="${KH}" rx="6" fill="${own ? H.soft : '#fff'}" stroke="#D6D2EC" stroke-width="1.5"/>`;
     const bm = m + 1;
     if (isBlack(bm) && w < b) {
       const bo = owner.get(bm);

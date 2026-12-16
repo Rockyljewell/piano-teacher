@@ -72,6 +72,32 @@ test('demoNotes matches the gradable notes of generated pieces', () => {
   }
 });
 
+test('demo voices the melody above a chord and softens subdivisions without shifting the beat', () => {
+  const notes = demoNotes({
+    bpm: 120,
+    beatsPer: 3,
+    ts: { compound: true },
+    events: [
+      { hand: 'R', beat: 0, dur: 1, midis: [67, 60, 64] },
+      { hand: 'R', beat: 1, dur: 0.5, midis: [69] },
+      { hand: 'R', beat: 1.5, dur: 0.5, midis: [71] },
+    ],
+  });
+  assert.deepEqual(notes.map((n) => n.time), [0, 0, 0, 0.5, 0.75]);
+  assert.ok(notes[0].vel > notes[1].vel && notes[0].vel > notes[2].vel);
+  assert.ok(notes[3].vel < notes[4].vel);
+});
+
+test('restored piano tone safely defaults to grand before audio is unlocked', () => {
+  const audio = new AudioEngine({ pianoTone: 'felt' });
+  assert.equal(audio.pianoTone, 'felt');
+  audio.setPianoTone('unknown');
+  assert.equal(audio.pianoTone, 'grand');
+  audio.setPianoTone('bright');
+  assert.equal(audio.pianoTone, 'bright');
+  assert.equal(audio.ctx, null);
+});
+
 // ---- mic gating (no AudioContext needed) ---------------------------------------------------
 
 describe('AudioEngine mic gating', () => {
@@ -101,6 +127,8 @@ describe('AudioEngine mic gating', () => {
     const tHeld = a.now();
     assert.equal(a.held, true);
     assert.deepEqual(a.holdReasons, ['voice']);
+    a.noteOn(64, a.now(), 0.9, 'mic');
+    assert.equal(a.heard.has(64), false, 'a gated note must not light a key');
     o.onNoteOn(64, a.now(), 0.5, { confidence: 0.9 });
     o.onOnset(a.now(), 3);
     o.onNoteOff(64, a.now()); // its noteon was dropped: no noteoff either
@@ -219,6 +247,7 @@ test('sfx catalogue has UI, celebration and mic-safe sounds', () => {
   assert.equal(resolveSfx('hitPerfect'), 'perfect');
   assert.equal(resolveSfx('tryAgain'), 'retry');
   assert.equal(resolveSfx('nope'), null);
+  assert.equal(resolveSfx('constructor'), null);
 });
 
 // ---- voice (mock speechSynthesis) ----------------------------------------------------------
@@ -441,7 +470,7 @@ function serve() {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/__audio_test.html') {
       res.writeHead(200, { 'content-type': 'text/html' });
-      return res.end('<!doctype html><meta charset="utf-8"><title>audio test</title><body></body>');
+      return res.end('<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>audio test</title><body></body>');
     }
     const file = path.join(ROOT, path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -540,7 +569,7 @@ let pageErrors = [];
 let skipBrowser = process.env.NO_BROWSER ? 'NO_BROWSER set' : pw ? false : 'Playwright not installed';
 if (!skipBrowser) {
   try {
-    browser = await pw.chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+    browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--autoplay-policy=no-user-gesture-required'] });
   } catch (e) {
     skipBrowser = `Chromium not available (${String(e.message).split('\n')[0]})`;
   }
@@ -680,6 +709,86 @@ describe('browser: sampled piano, sfx and voice', { skip: skipBrowser }, () => {
       const cents = pitchCents(x.subarray(i0 + Math.round(0.08 * sr)), sr, 440 * Math.pow(2, (n.midi - 69) / 12));
       assert.ok(Math.abs(cents) < 25, `midi ${n.midi}: ${cents.toFixed(1)} cents`);
     }
+  });
+
+  test('touch dynamics and all three piano tones work with and without samples', async () => {
+    const groups = await page.evaluate(async () => {
+      const { Synth } = await import('/js/audio/audio.js');
+      const sr = 44100;
+      const ctx = new OfflineAudioContext(1, sr * 8, sr);
+      const s = new Synth(ctx, ctx.destination, { reverb: 0 });
+      for (const start of [0, 4]) {
+        if (start) await s.load();
+        ['felt', 'grand', 'bright', 'grand'].forEach((tone, i) => {
+          s.tone = tone;
+          s.chord([60, 64, 69], start + i + 0.1, 0.25, i === 3 ? 0.34 : 0.7);
+        });
+      }
+      const data = (await ctx.startRendering()).getChannelData(0);
+      const measure = (i) => {
+        const x = data.subarray((i + 0.1) * sr, (i + 0.3) * sr);
+        let energy = 0;
+        let high = 0;
+        for (let k = 1; k < x.length; k++) {
+          energy += x[k] ** 2;
+          high += (x[k] - x[k - 1]) ** 2;
+        }
+        // First differences weight the upper partials. Normalise away loudness.
+        return { rms: Math.sqrt(energy / x.length), brightness: high / energy };
+      };
+      return [[0, 1, 2, 3].map(measure), [4, 5, 6, 7].map(measure)];
+    });
+    for (const [felt, grand, bright, soft] of groups) {
+      assert.ok(felt.brightness < grand.brightness && grand.brightness < bright.brightness, JSON.stringify(groups));
+      assert.ok(soft.rms > 0.005 && soft.rms < 0.65 * grand.rms);
+    }
+  });
+
+  test('stopping a preview cancels its upcoming notes and damps its active voices', async () => {
+    const r = await page.evaluate(async () => {
+      const { AudioEngine, Synth } = await import('/js/audio/audio.js');
+      const audio = new AudioEngine();
+      const ctx = new OfflineAudioContext(1, 48000, 48000);
+      audio.ctx = ctx;
+      audio.synth = new Synth(ctx, ctx.destination, { reverb: 0 });
+      const demo = audio.playNotes([{ midi: 60, time: 0 }, { midi: 72, time: 0.4 }], { at: 0 });
+      const before = audio.synth.voices.length;
+      audio.synth.tick(0.4, true, true);
+      audio.synth.tick(0.8);
+      audio.synth.stopTicks();
+      demo.stop();
+      demo.stop();
+      await demo.done;
+      const x = (await ctx.startRendering()).getChannelData(0);
+      return { before, holds: audio.holdReasons, tail: x.subarray(9600).reduce((pk, v) => Math.max(pk, Math.abs(v)), 0) };
+    });
+    assert.equal(r.before, 2);
+    assert.deepEqual(r.holds, []);
+    assert.ok(r.tail < 1e-6);
+  });
+
+  test('jingles follow effect volume and chord cues coalesce without muting the click', async () => {
+    const r = await page.evaluate(async () => {
+      const { Synth } = await import('/js/audio/audio.js');
+      const { Sfx } = await import('/js/audio/sfx.js');
+      const ctx = new OfflineAudioContext(1, 48000 * 4, 48000);
+      const s = new Synth(ctx, ctx.destination, { reverb: 0 });
+      const fx = new Sfx(ctx, ctx.destination, { synth: s });
+      const first = fx.play('perfect', { when: 0.5 });
+      const second = fx.play('perfect', { when: 0.52 });
+      fx.play('levelup', { when: 0.6 });
+      fx.setVolume(0);
+      const muted = fx.play('complete');
+      // A click remains audible on the separate metronome bus.
+      s.tick(0.1, true, true);
+      const x = (await ctx.startRendering()).getChannelData(0);
+      const peak = (xs) => xs.reduce((pk, v) => Math.max(pk, Math.abs(v)), 0);
+      return { first, second, muted, click: peak(x.subarray(0, 9600)), rest: peak(x.subarray(9600)) };
+    });
+    assert.ok(r.first > 0 && r.click > 0.05);
+    assert.equal(r.second, 0);
+    assert.equal(r.muted, 0);
+    assert.ok(r.rest < 1e-6);
   });
 
   test('every sfx plays; playSfx holds the mic only for full-range sounds', async () => {

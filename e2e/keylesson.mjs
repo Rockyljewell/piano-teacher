@@ -12,7 +12,7 @@ let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('/opt/node22/lib/node_modules/playwright')); }
 const out = process.argv[2] || 'e2e-out';
 fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const page = await browser.newPage({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, hasTouch: true });
 const logs = [];
 page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
@@ -29,7 +29,8 @@ await page.waitForTimeout(700);
 await page.evaluate(() => {
   const { coach, app } = window.__maestro;
   coach.setLevel(8);
-  coach.s.micChecked = true;
+  // Chromium's default fake mic plays a G that can start the scale during
+  // the screenshot. Exercise the manual start path with on-screen keys.
   coach.setSetting('voice', false);
   coach.markIntroSeen(8);
   app.show('home');
@@ -64,6 +65,7 @@ await shot('key-6-chords');
 
 // "Let's practise": the scale with each hand, then the chords.
 await page.click('#btn-key-next');
+await page.click('#btn-setup-skip');
 await page.waitForSelector('#prep:not(.hidden)', { timeout: 10000 });
 await page.waitForTimeout(400);
 ok((await page.textContent('#prep')).includes('dashed ring'), 'the get-ready card says where the thumb moves');

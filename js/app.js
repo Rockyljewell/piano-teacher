@@ -12,7 +12,7 @@ import './ui/listentest.js';
 // Handy for debugging and the end-to-end tests.
 window.__maestro = { coach, audio, stage, app, session: () => S.session, piece: () => S.piece, run: (act) => app.runActivity(act) };
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
+if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 

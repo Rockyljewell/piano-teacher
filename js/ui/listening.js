@@ -7,19 +7,23 @@ import { openDiagnostics } from './diagnostics.js';
 
 // Run `then` once listening is ready (first time: the full setup screen).
 export async function withListening(then) {
+  const visit = S.visit;
   unlockVoice();
   try {
     await audio.ensureContext();
   } catch {
     /* ignored */
   }
+  if (S.visit !== visit) return;
   audio.startMidi();
   if (S.listenSkipped) return then();
   if (audio.micWanted) {
     // Started earlier in this session: check it still works (iOS can kill it silently).
     const r = await audio.ready({ timeoutMs: 1200 });
+    if (S.visit !== visit) return;
     if (r.ok) return then();
     const h = await audio.recover();
+    if (S.visit !== visit) return;
     if (h.ok) return then();
     S.pendingAfterSetup = then;
     openSetup();
@@ -28,14 +32,18 @@ export async function withListening(then) {
   if (coach.s.micChecked) {
     try {
       await audio.startMic();
+      if (S.visit !== visit) return;
       applyListeningSettings();
       toast('Listening to the room… stay quiet a moment', 1600);
-      if (await audio.calibrate(1400)) return then();
+      const ready = await audio.calibrate(1400);
+      if (S.visit !== visit) return;
+      if (ready) return then();
       // nothing came from the microphone: the setup screen explains and offers a restart
     } catch (err) {
       console.warn(err);
     }
   }
+  if (S.visit !== visit) return;
   S.pendingAfterSetup = then;
   openSetup();
 }
@@ -72,6 +80,7 @@ export function openSetup() {
   go.onclick = runSetup;
   $('#btn-setup-skip').onclick = () => {
     S.listenSkipped = true; // on-screen keys / MIDI only for this session
+    audio.stopMic();
     finishSetup();
   };
   if (audio.micWanted) runSetup();
@@ -105,19 +114,20 @@ function meterLoop() {
 }
 
 let offNote = null;
-let running = false;
+let runningVisit = null;
 
 async function runSetup() {
-  if (running) return;
-  running = true;
+  const visit = S.visit;
+  if (runningVisit === visit) return;
+  runningVisit = visit;
   try {
-    await setupSteps();
+    await setupSteps(visit);
   } finally {
-    running = false;
+    if (runningVisit === visit) runningVisit = null;
   }
 }
 
-async function setupSteps() {
+async function setupSteps(visit) {
   const go = $('#btn-setup-go');
   go.disabled = true;
   const msg = $('#setup-msg');
@@ -127,9 +137,13 @@ async function setupSteps() {
   offNote = null;
   try {
     await audio.ensureContext();
+    if (S.visit !== visit) return;
     await audio.startMic();
+    if (S.visit !== visit) return;
+    S.listenSkipped = false;
     applyListeningSettings();
   } catch (err) {
+    if (S.visit !== visit) return;
     console.warn(err);
     msg.innerHTML = window.isSecureContext
       ? 'Microphone access was blocked. On iPad: Settings → Safari → Microphone → Allow, then reload. You can still use the on-screen keyboard.'
@@ -137,14 +151,10 @@ async function setupSteps() {
     showLine("Hmm, I can't use the microphone yet. You can still play with the on-screen keys.");
     go.textContent = 'Use on-screen keys instead';
     go.disabled = false;
-    go.onclick = () => {
-      S.listenSkipped = true;
-      finishSetup();
-    };
+    go.onclick = $('#btn-setup-skip').onclick;
     sfx('error');
     return;
   }
-  if (S.screen !== 'setup') return;
   cancelAnimationFrame(meterRaf);
   meterLoop();
   setStep('#step-mic', 'done');
@@ -154,7 +164,7 @@ async function setupSteps() {
   go.textContent = 'Listening…';
   showLine('Shh… stay quiet for a moment while I listen to the room.');
   const calibrated = await audio.calibrate(1800);
-  if (S.screen !== 'setup') return;
+  if (S.visit !== visit) return;
   if (!calibrated) {
     // Nothing (or only digital silence) came from the microphone: don't claim a quiet room.
     setStep('#step-quiet', null);
@@ -194,6 +204,7 @@ async function setupSteps() {
 // (from how loud the piano is against the room). Never blocks: after three tries, carry on.
 const CHORD = [60, 64, 67];
 function chordStep() {
+  const visit = S.visit;
   const msg = $('#setup-msg');
   const go = $('#btn-setup-go');
   setStep('#step-chord', 'doing');
@@ -239,7 +250,7 @@ function chordStep() {
     sfx('success');
     coach.s.micChord = true;
     coach.save();
-    say('Perfect! I can hear every note of your chords.').then(() => setTimeout(finishSetup, 300));
+    say('Perfect! I can hear every note of your chords.').then(() => setTimeout(() => S.visit === visit && finishSetup(), 300));
   };
   const off = audio.on('noteon', (ev) => {
     if (S.screen !== 'setup') return off();
@@ -255,7 +266,11 @@ function chordStep() {
       success();
     }
   });
-  offNote = off;
+  offNote = () => {
+    off();
+    clearTimeout(timer);
+    audio.setExpected([]);
+  };
 }
 
 // Advice from how loud the piano is compared with the room.
@@ -322,6 +337,7 @@ function hideProblem() {
 }
 
 async function restartFromSetup() {
+  const visit = S.visit;
   const b = $('#btn-setup-restart');
   b.disabled = true;
   b.textContent = 'Restarting…';
@@ -333,7 +349,7 @@ async function restartFromSetup() {
   }
   b.disabled = false;
   b.textContent = 'Restart microphone';
-  if (S.screen === 'setup') runSetup(); // measure the room again, then wait for middle C
+  if (S.visit === visit) runSetup(); // measure the room again, then wait for middle C
 }
 
 // How loud is the room? Uses the listener's calibrated noise floor.
@@ -355,11 +371,16 @@ function roomNoise() {
   return { level, db, html: `<span class="room room-${level}">${text}</span>` };
 }
 
-export function finishSetup() {
+function clearSetup() {
   cancelAnimationFrame(meterRaf);
   stopWatch();
   if (offNote) offNote();
   offNote = null;
+}
+
+export function finishSetup() {
+  if (S.screen !== 'setup') return;
+  clearSetup();
   const then = S.pendingAfterSetup;
   S.pendingAfterSetup = null;
   if (then) then();
@@ -368,7 +389,7 @@ export function finishSetup() {
 
 screen('setup', {
   leave() {
-    cancelAnimationFrame(meterRaf);
-    stopWatch();
+    clearSetup();
+    S.pendingAfterSetup = null;
   },
 });

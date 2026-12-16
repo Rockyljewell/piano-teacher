@@ -175,7 +175,7 @@ class ListenerClient {
 }
 
 export class AudioEngine {
-  // opts: { tailMs (default 250), pianoBaseUrl, autoLoadPiano (default true),
+  // opts: { tailMs (default 250), pianoBaseUrl, pianoTone, autoLoadPiano (default true),
   //         worker (default true: transcribe in a Web Worker), health (supervisor timing, see
   //         HEALTH_DEFAULTS), env (tests: AudioContext, getUserMedia, AudioWorkletNode, Worker,
   //         MessageChannel, document, navigator, window) }
@@ -194,6 +194,7 @@ export class AudioEngine {
     this.touchHold = true; // gate the mic while on-screen-key notes sound
     this.midiSuppressesMic = true; // a MIDI keyboard in use: ignore the mic for a few seconds
     this.pianoBaseUrl = opts.pianoBaseUrl;
+    this.setPianoTone(opts.pianoTone);
     this.autoLoadPiano = opts.autoLoadPiano ?? true;
     this.env = opts.env || {};
     this.hc = { ...HEALTH_DEFAULTS, ...(opts.health || {}) };
@@ -208,7 +209,6 @@ export class AudioEngine {
     this._micSounding = new Set(); // mic notes whose noteon was emitted
     this._micOnAt = new Map(); // midi -> audio time of its latest mic noteon (the stuck-note guard)
     this._touch = new Map(); // midi -> {v, release}
-    this._touchOffAt = new Map();
     this._lastMidiAt = -Infinity;
     this._mutedRelease = null;
     // listening pipeline
@@ -282,7 +282,7 @@ export class AudioEngine {
       this.ctx = new AC({ latencyHint: 'interactive' });
       this.master = this.ctx.createGain();
       this.master.connect(this.ctx.destination);
-      this.synth = new Synth(this.ctx, this.master, { baseUrl: this.pianoBaseUrl });
+      this.synth = new Synth(this.ctx, this.master, { baseUrl: this.pianoBaseUrl, tone: this.pianoTone });
       this.sfx = new Sfx(this.ctx, this.master, { synth: this.synth });
       this._log('context', { event: 'created', state: this.ctx.state, sampleRate: this.ctx.sampleRate });
       if (this.autoLoadPiano) this.loadPiano();
@@ -302,6 +302,13 @@ export class AudioEngine {
 
   setVolume(v) {
     if (this.master) this.master.gain.setTargetAtTime(clamp(v, 0, 1.5), this.ctx.currentTime, 0.02);
+  }
+
+  // Settings can be restored before a gesture unlocks Web Audio. A change only affects
+  // new attacks, so held notes can decay naturally without an abrupt change of colour.
+  setPianoTone(name) {
+    this.pianoTone = pianoTone(name);
+    if (this.synth) this.synth.tone = this.pianoTone;
   }
 
   // Lazy-load the piano samples (called automatically by ensureContext). Resolves to true when
@@ -542,18 +549,21 @@ export class AudioEngine {
     for (const n of list) end = Math.max(end, n.t + n.dur + synth.releaseTime(n.midi));
     // (the end timer below runs on the wall clock; maxMs is a second safety net)
     const release = gate ? this.hold('demo', { maxMs: Math.max(0, end - ctx.currentTime) * 1000 + 2000 }) : null;
-    const voices = [];
+    const voices = new Set();
     let i = 0;
     let stopped = false;
     let resolveDone;
     const done = new Promise((r) => (resolveDone = r));
     const pump = () => {
       if (stopped) return;
+      // A long song should retain just the sounding notes and a short lookahead.
+      for (const voice of voices) if (voice.endAt <= ctx.currentTime) voices.delete(voice);
       const horizon = ctx.currentTime + lookahead;
       while (i < list.length && list[i].t < horizon) {
         const n = list[i++];
         if (n.t + n.dur < ctx.currentTime) continue; // fell behind (tab asleep)
-        voices.push(synth.note(n.midi, Math.max(n.t, ctx.currentTime), n.dur, n.vel));
+        const t = Math.max(n.t, ctx.currentTime);
+        voices.add(synth.note(n.midi, t, n.dur - (t - n.t), n.vel));
       }
       if (i >= list.length) clearInterval(timer);
     };
@@ -563,22 +573,17 @@ export class AudioEngine {
       stopped = true;
       clearInterval(timer);
       clearTimeout(endTimer);
+      // Stop queued attacks too, even if the wall-clock deadline expired while the
+      // audio clock was suspended. They must not resume after we reopen the mic.
+      const t = ctx.currentTime;
+      for (const v of voices) if (v.endAt > t) synth.stop(v, t, { fast: true });
+      voices.clear();
       if (release) release();
       resolveDone();
     };
     const endTimer = setTimeout(finish, Math.max(0, end - ctx.currentTime) * 1000 + 30);
     pump();
-    return {
-      start,
-      end,
-      done,
-      stop: () => {
-        if (stopped) return;
-        const t = ctx.currentTime;
-        for (const v of voices) synth.stop(v, t, { fast: true });
-        finish();
-      },
-    };
+    return { start, end, done, stop: finish };
   }
 
   // Play a generated piece (js/music/generator.js) as a demo. opts.timeOfBeat(beat) -> time on the
@@ -1699,22 +1704,18 @@ export class AudioEngine {
 
   // Notes from MIDI or the on-screen keyboard. Touch notes sound until noteOff (max 4 s).
   noteOn(midi, t = this.now(), vel = 0.7, source = 'touch') {
+    if (source === 'mic' && this.micGated(t)) return;
     this.heard.set(midi, { source, t });
     if (source === 'midi') this._lastMidiAt = this.now();
     if (source === 'touch' && this.synth) {
       this._touchRelease(midi);
       const ct = this.ctx.currentTime;
-      const offAt = this._touchOffAt.get(midi);
-      const quick = offAt != null && this.now() - offAt < 0.25; // key already released
-      this._touchOffAt.delete(midi);
-      const v = this.synth.start(midi, ct, clamp(vel * 0.9, 0.05, 1), { maxDur: quick ? 0.35 : 4 });
+      const v = this.synth.start(midi, ct, clamp(vel, 0.05, 1), { maxDur: 4 });
       const tail = this.tailMs + this.synth.releaseTime(midi) * 1000;
-      const release = this.touchHold ? this.holdFor((quick ? 0.35 : 4) * 1000, 'touch', { tailMs: tail }) : null;
+      const release = this.touchHold ? this.holdFor(4000, 'touch', { tailMs: tail }) : null;
       this._touch.set(midi, { v, release });
-      if (quick) this._touchRelease(midi, ct + 0.35);
     }
     if (source === 'mic') {
-      if (this.micGated(t)) return;
       this._micSounding.add(midi);
       this._micOnAt.set(midi, t);
     }
@@ -1738,10 +1739,7 @@ export class AudioEngine {
   }
 
   noteOff(midi, t = this.now(), source = 'touch') {
-    if (source === 'touch') {
-      if (this._touch.has(midi)) this._touchRelease(midi);
-      else this._touchOffAt.set(midi, this.now());
-    }
+    if (source === 'touch') this._touchRelease(midi);
     if (source === 'mic') {
       if (!this._micSounding.delete(midi)) return;
       this._micOnAt.delete(midi);
@@ -1750,16 +1748,12 @@ export class AudioEngine {
     this._emit('noteoff', { midi, time: t, source });
   }
 
-  _touchRelease(midi, when) {
+  _touchRelease(midi) {
     const tv = this._touch.get(midi);
     if (!tv) return;
     this._touch.delete(midi);
-    this.synth.stop(tv.v, when ?? this.ctx.currentTime);
-    if (tv.release) {
-      const delay = when ? Math.max(0, when - this.ctx.currentTime) * 1000 : 0;
-      if (delay) setTimeout(tv.release, delay);
-      else tv.release();
-    }
+    this.synth.stop(tv.v);
+    if (tv.release) tv.release();
   }
 }
 
@@ -1789,8 +1783,18 @@ export function demoNotes(piece, { timeOfBeat, startAt = 0, bpm, vel = 0.66 } = 
     const t0 = at(e.beat);
     const t1 = at(e.beat + beats);
     const down = Math.abs(e.beat / beatsPer - Math.round(e.beat / beatsPer)) < 1e-6;
-    const v = clamp(vel + (down ? 0.08 : 0) + (e.hand === 'L' || e.staff === 'bass' ? -0.1 : 0), 0.1, 1);
-    for (const m of e.midis) out.push({ midi: m, time: t0, dur: Math.max(0.05, (t1 - t0) * 0.95), vel: v });
+    // Give a chord a clear top line and let the accompaniment sit behind the melody.
+    // Shape the dynamics, never the attacks: every beat stays aligned with the playhead.
+    const bass = e.hand === 'L' || e.staff === 'bass';
+    const unit = piece.ts?.compound ? 1.5 : 1;
+    const upbeat = Math.abs(e.beat / unit - Math.round(e.beat / unit)) > 1e-6;
+    const accent = down ? 0.08 : upbeat ? -0.045 : 0;
+    const melody = !bass && Math.max(...e.midis);
+    const v = vel + accent - (bass ? 0.09 : 0) - Math.min(0.13, 0.04 * (e.midis.length - 1));
+    for (const m of e.midis) {
+      const lift = e.midis.length > 1 && m === melody ? 0.065 : 0;
+      out.push({ midi: m, time: t0, dur: Math.max(0.05, (t1 - t0) * 0.95), vel: clamp(v + lift, 0.1, 1) });
+    }
   }
   return out;
 }
@@ -1805,14 +1809,16 @@ for (let m = 21; m <= 108; m += 3) PIANO_SAMPLES.push({ midi: m, name: `${PC_NAM
 
 // Max decoded length per register (s): keeps decoded memory ~22 MB instead of ~160 MB.
 const sampleCap = (midi) => (midi < 48 ? 5 : midi < 72 ? 4 : 3);
+const pianoTone = (name) => (name === 'felt' || name === 'bright' ? name : 'grand');
 
 // Piano: Salamander samples (pitch-shifted to the nearest sample) with an additive oscillator
-// fallback while they load, plus a hi-hat style metronome tick. The tick is filtered to above
-// 10.5 kHz so the listener (which analyses 0-9.5 kHz) never hears it as a note or onset.
+// fallback while they load. The default metronome is filtered above 10.5 kHz so the
+// listener (which analyses 0-9.5 kHz) never hears it as a note or onset.
 export class Synth {
-  // opts: { baseUrl (folder with <Name>.mp3), maxVoices (default 40), volume, reverb (0..1) }
+  // opts: { baseUrl (folder with <Name>.mp3), maxVoices (default 40), volume, reverb (0..1), tone }
   constructor(ctx, destination = ctx.destination, opts = {}) {
     this.ctx = ctx;
+    this.tone = pianoTone(opts.tone);
     this.baseUrl = opts.baseUrl || new URL('../../assets/piano/', import.meta.url).href;
     this.maxVoices = opts.maxVoices || 40;
     this.maxShift = 7; // semitones a sample may be stretched while others are still loading
@@ -1821,7 +1827,7 @@ export class Synth {
     // kept before its hammer attack.
     this.compDelay = 0.006;
     this.preRoll = 0.003;
-    this.samples = new Map(); // midi -> {midi, buffer}
+    this.samples = new Map(); // midi -> {midi, buffer, trim}
     this.sampleMidis = [];
     this.samplesReady = false;
     this.loaded = 0;
@@ -1852,8 +1858,9 @@ export class Synth {
     this.out.connect(comp);
     comp.connect(destination);
 
-    // metronome: dry, through the mic-safe 16th-order high-pass (10.5 kHz), so the ticks never
-    // register as onsets or notes (a 4th-order filter let one onset through per tick)
+    // Both clicks share a volume control. Only the one used when the microphone
+    // is off bypasses the 16th-order high-pass filter.
+    this.ticks = new Map();
     this.tickOut = ctx.createGain();
     this.tickOut.gain.value = 0.5;
     const safe = micSafeFilter(ctx);
@@ -1966,7 +1973,16 @@ export class Synth {
   }
 
   _addSample(midi, buffer) {
-    this.samples.set(midi, { midi, buffer });
+    // Even out the large jumps between neighbouring recordings (notably A3 to C4).
+    // Only partially match the first 100 ms, preserving the treble's lighter touch.
+    const data = buffer.getChannelData(0);
+    const n = Math.min(data.length, Math.round(buffer.sampleRate * 0.1));
+    let energy = 0;
+    for (let i = 0; i < n; i++) energy += data[i] * data[i];
+    const rms = Math.sqrt(energy / n);
+    const target = 0.104 - 0.058 * clamp((midi - 60) / 46, 0, 1);
+    const trim = clamp((target / Math.max(0.001, rms)) ** 0.7, 0.8, 1.65);
+    this.samples.set(midi, { midi, buffer, trim });
     this.sampleMidis = [...this.samples.keys()].sort((a, b) => a - b);
   }
 
@@ -2001,6 +2017,7 @@ export class Synth {
   }
 
   // Start a note; returns a voice handle for stop(). opts.maxDur: auto-release after this long.
+  // opts.destination: an alternate output bus, used for the piano in result jingles.
   start(midi, when = this.ctx.currentTime, vel = 0.7, opts = {}) {
     const ctx = this.ctx;
     when = Math.max(when, ctx.currentTime);
@@ -2010,7 +2027,7 @@ export class Synth {
     this._steal(when);
     const s = this._nearest(midi);
     const t0 = Math.max(ctx.currentTime, when - this.compDelay - (s ? this.preRoll : 0));
-    const v = s ? this._sampleVoice(s, midi, t0, vel) : this._oscVoice(midi, t0, vel);
+    const v = this._voice(midi, t0, vel, s, opts.destination);
     this.voices.push(v);
     if (opts.maxDur) this._release(v, when + opts.maxDur, this.releaseTau(midi));
     return v;
@@ -2025,8 +2042,8 @@ export class Synth {
   }
 
   // Classic one-shot: a note of `dur` seconds (release starts at when + dur). Returns the voice.
-  note(midi, when, dur, vel = 0.7) {
-    const v = this.start(midi, when, vel);
+  note(midi, when, dur, vel = 0.7, opts = {}) {
+    const v = this.start(midi, when, vel, opts);
     const end = Math.max(when, this.ctx.currentTime) + Math.max(0.02, dur) - this.compDelay;
     this._release(v, Math.max(v.when + 0.02, end), this.releaseTau(midi));
     return v;
@@ -2036,86 +2053,100 @@ export class Synth {
     return midis.map((m, i) => this.note(m, when + i * spread, dur, vel));
   }
 
-  _sampleVoice(s, midi, when, vel) {
+  // One signal path for sampled and synthesized keys. The hammer opens the filter more
+  // on stronger attacks, then the higher partials recede as the strings ring.
+  _voice(midi, when, vel, sample, destination = this.input) {
     const ctx = this.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = s.buffer;
-    const rate = Math.pow(2, (midi - s.midi) / 12);
-    src.playbackRate.value = rate;
-    // velocity: loudness curve (~30 dB range) and a darker tone for soft notes
-    const amp = 2.1 * Math.pow(vel, 1.7);
+    const f = 440 * 2 ** ((midi - 69) / 12);
+    const felt = this.tone === 'felt';
+    const bright = this.tone === 'bright';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = -3;
+    const edge = felt ? 130 + 800 * vel ** 2 : 1000 + 13800 * vel ** 2;
+    const cutoff = (amount) => Math.min(ctx.sampleRate * 0.45, f * 1.24 + edge * amount);
+    lp.frequency.setValueAtTime(cutoff(1), when);
+    lp.frequency.exponentialRampToValueAtTime(cutoff(0.52), when + 0.32);
+
+    // Keep the damper independent of attack automation. A very short tap or a stolen
+    // voice must never have a pending ramp that brings the sound back up.
     const g = ctx.createGain();
-    g.gain.value = 0;
-    g.gain.setValueAtTime(amp, when);
-    let head = g;
-    if (vel < 0.75) {
-      const f0 = 440 * Math.pow(2, (midi - 69) / 12);
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = clamp(20000 * Math.pow(vel / 0.75, 3), f0 * 3 + 500, 20000);
-      lp.Q.value = 0.4;
-      src.connect(lp);
-      lp.connect(g);
-    } else src.connect(g);
-    let tail = head;
+    g.gain.value = 1.87 * vel ** 1.4 * (sample?.trim ?? 1);
+    if (bright) {
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = 1200;
+      shelf.gain.value = 5;
+      lp.connect(shelf);
+      shelf.connect(g);
+    } else lp.connect(g);
     if (ctx.createStereoPanner) {
       const p = ctx.createStereoPanner();
       p.pan.value = clamp((midi - 64) / 44, -1, 1) * 0.35;
-      head.connect(p);
-      tail = p;
-    }
-    tail.connect(this.input);
-    src.start(when);
-    const v = { midi, when, g, srcs: [src], amp, endAt: when + s.buffer.duration / rate, releaseAt: null };
-    src.onended = () => this._drop(v);
-    return v;
-  }
+      g.connect(p);
+      p.connect(destination);
+    } else g.connect(destination);
 
-  _oscVoice(midi, when, vel) {
-    const ctx = this.ctx;
-    const f = 440 * Math.pow(2, (midi - 69) / 12);
-    const g = ctx.createGain();
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.min(12000, f * 8), when);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(f * 2, 400), when + 1.2);
-    g.connect(lp);
-    lp.connect(this.input);
-    const amp = 0.3 * vel;
-    const decay = Math.max(0.6, 3.5 * Math.pow(2, -(midi - 48) / 18));
-    g.gain.value = 0;
-    g.gain.setValueAtTime(0, when);
-    g.gain.linearRampToValueAtTime(amp, when + 0.006);
-    g.gain.setTargetAtTime(amp * 0.35, when + 0.006, decay * 0.25);
-    const srcs = [
-      [1, 'triangle', 1],
-      [2, 'sine', 0.35],
-      [3, 'sine', 0.12],
-    ].map(([mult, type, lvl]) => {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = f * mult * (1 + 0.0004 * mult * mult);
-      const og = ctx.createGain();
-      og.gain.value = lvl;
-      o.connect(og);
-      og.connect(g);
-      o.start(when);
-      return o;
-    });
-    const v = { midi, when, g, srcs, amp, endAt: Infinity, releaseAt: null, osc: true };
+    let srcs, endAt;
+    if (sample) {
+      const src = ctx.createBufferSource();
+      src.buffer = sample.buffer;
+      const rate = 2 ** ((midi - sample.midi) / 12);
+      src.playbackRate.value = rate;
+      src.connect(lp);
+      src.start(when);
+      srcs = [src];
+      endAt = when + sample.buffer.duration / rate;
+    } else {
+      endAt = when + sampleCap(midi);
+      srcs = this._strings(f, when, vel, endAt, lp);
+    }
+    const v = { midi, when, g, srcs, endAt, releaseAt: null, osc: !sample };
     srcs[0].onended = () => this._drop(v);
     return v;
   }
 
+  // While samples load, model a struck string with progressively shorter, slightly
+  // stretched partials. A second unison string adds a slow beat in the middle register.
+  _strings(f, when, vel, end, dest) {
+    const ctx = this.ctx;
+    const tau = clamp(1.2 * (220 / f) ** 0.52, 0.2, 1.8);
+    const pair = f >= 100 && f < 1800;
+    const partials = [
+      [1, pair ? 0.09 : 0.13, tau],
+      [2.001, 0.032 + 0.036 * vel, tau * 0.56],
+      [3.004, 0.034 * vel, tau * 0.28],
+      [5.018, 0.024 * vel, 0.075],
+    ];
+    if (pair) partials.push([1.0016, 0.04, tau]);
+    const srcs = [];
+    for (const [mult, level, decay] of partials) {
+      if (mult > 1 && f * mult >= ctx.sampleRate * 0.47) continue;
+      const osc = ctx.createOscillator();
+      osc.frequency.value = Math.min(f * mult, ctx.sampleRate * 0.47);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0, when);
+      env.gain.linearRampToValueAtTime(level, when + 0.004);
+      env.gain.exponentialRampToValueAtTime(0.00001, Math.min(end, when + decay * 9));
+      osc.connect(env);
+      env.connect(dest);
+      osc.start(when);
+      osc.stop(end);
+      srcs.push(osc);
+    }
+    return srcs;
+  }
+
   _release(v, t, tau) {
-    if (v.releaseAt != null && v.releaseAt <= t) return;
-    v.releaseAt = t;
+    if (t >= v.endAt || (v.releaseAt != null && v.releaseAt <= t && v.releaseTau <= tau)) return;
+    v.releaseAt = Math.min(v.releaseAt ?? Infinity, t);
+    v.releaseTau = tau;
+    v.g.gain.cancelScheduledValues(t);
     v.g.gain.setTargetAtTime(0, t, tau);
-    const end = t + tau * 7;
-    v.endAt = Math.min(v.endAt, end);
+    v.endAt = Math.min(v.endAt, t + tau * 7);
     for (const s of v.srcs) {
       try {
-        s.stop(end);
+        s.stop(v.endAt);
       } catch {
         /* older WebKit: stop() already scheduled (gain is already fading) */
       }
@@ -2162,10 +2193,25 @@ export class Synth {
     return this.voices.filter((v) => v.when <= t && v.endAt > t && !(v.releaseAt != null && v.releaseAt <= t)).length;
   }
 
-  // Metronome tick (hi-hat-like noise, all energy above 10.5 kHz: safe while listening).
-  tick(when, accent = false) {
+  // Use the high-passed hat whenever the mic can be listening. With touch input
+  // alone a wooden click makes the pulse easier to follow on small speakers.
+  tick(when, accent = false, fullRange = false) {
     const ctx = this.ctx;
     when = Math.max(when, ctx.currentTime);
+    if (fullRange) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const f = accent ? 1320 : 880;
+      osc.frequency.setValueAtTime(f * 1.8, when);
+      osc.frequency.exponentialRampToValueAtTime(f, when + 0.004);
+      g.gain.setValueAtTime(0, when);
+      g.gain.linearRampToValueAtTime(accent ? 0.32 : 0.22, when + 0.001);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.055);
+      osc.connect(g);
+      g.connect(this.tickOut);
+      this._scheduleTick(osc, when, 0.056);
+      return;
+    }
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const g = ctx.createGain();
@@ -2173,11 +2219,28 @@ export class Synth {
     g.gain.exponentialRampToValueAtTime(0.001, when + 0.035);
     src.connect(g);
     g.connect(this.tickIn);
-    src.start(when);
-    src.stop(when + 0.05);
+    this._scheduleTick(src, when, 0.05);
+  }
+
+  _scheduleTick(source, when, duration) {
+    this.ticks.set(source, when);
+    source.onended = () => this.ticks.delete(source);
+    source.start(when);
+    source.stop(when + duration);
+  }
+
+  // Cancel the lookahead when pausing or leaving the lesson. Let the current
+  // tick finish its short envelope to avoid a discontinuity.
+  stopTicks() {
+    const now = this.ctx.currentTime;
+    for (const [source, when] of this.ticks) {
+      if (when >= now) source.disconnect();
+    }
+    this.ticks.clear();
   }
 
   stopAll() {
+    this.stopTicks();
     const t = this.ctx.currentTime;
     for (const v of [...this.voices]) {
       if (v.when > t) this._cancel(v);
